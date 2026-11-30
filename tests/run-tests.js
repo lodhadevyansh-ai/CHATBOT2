@@ -21,6 +21,7 @@ const env = {
   NODE_ENV: 'test',
   DATA_DIR: tempDataDir,
   JWT_SECRET: 'test-only-jwt-secret-key-at-least-32-chars-0123456789',
+  ADMIN_EMAILS: 'admin@example.com',
   GEMINI_API_KEY: '',
   GOOGLE_API_KEY: '',
   OPENAI_API_KEY: '',
@@ -30,7 +31,7 @@ const env = {
 };
 
 try {
-  const result = spawnSync(process.execPath, ['--test', ...testFiles], {
+  const result = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...testFiles], {
     cwd: projectRoot,
     env,
     stdio: 'inherit'

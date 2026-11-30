@@ -990,9 +990,11 @@ function App() {
 
       setTranslatingMsgId(msgId);
       const chosenTarget = targetLang || selectedLanguage || 'en';
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
       const res = await fetch('/api/chat/translate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ text: textContent, targetLanguage: chosenTarget })
       });
       if (res.ok) {
@@ -1012,9 +1014,12 @@ function App() {
   };
 
   const fetchMemories = async () => {
+    if (!token) {
+      setMemories([]);
+      return;
+    }
     try {
-      const headers = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const headers = { Authorization: `Bearer ${token}` };
       const res = await fetch('/api/chat/memory', { headers });
       if (res.ok) {
         const data = await res.json();
@@ -1593,6 +1598,13 @@ function App() {
 
   const handleLogoutAccount = (accountToLogout) => {
     const targetUserId = accountToLogout?.user?.id || user?.id;
+    const targetToken = accountToLogout?.token || (user?.id === targetUserId ? token : null);
+    if (targetToken) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${targetToken}` }
+      }).catch(() => {});
+    }
     const remaining = savedAccounts.filter(acc => acc.user.id !== targetUserId);
     setSavedAccounts(remaining);
 
@@ -1870,6 +1882,7 @@ function App() {
         onClose={() => setIsCodeModalOpen(false)}
         onSendToChat={(text) => handleSendMessage(text, [])}
         selectedModel={selectedModel}
+        token={token}
       />
 
       <MultiLanguageModal
@@ -1885,6 +1898,7 @@ function App() {
       <AnalyticsDashboardModal
         isOpen={isAnalyticsModalOpen}
         onClose={() => setIsAnalyticsModalOpen(false)}
+        token={token}
       />
 
       <GlobalSearchModal

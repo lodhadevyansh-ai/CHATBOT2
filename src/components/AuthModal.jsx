@@ -102,8 +102,8 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
       return;
     }
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters.');
       return;
     }
 
@@ -168,8 +168,8 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
         throw new Error(data.error || 'Failed to find account.');
       }
 
-      setSuccess(`Verification code generated for ${data.username}! Use code: ${data.resetToken}`);
-      setResetCode(data.resetToken || '');
+      setSuccess(data.message || 'If an account matches that email or username, a verification code has been sent.');
+      setResetCode('');
       setResetStep(2);
     } catch (err) {
       setError(err.message || 'Could not process password reset request.');
@@ -194,8 +194,8 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
       return;
     }
 
-    if (newPassword.length < 6) {
-      setError('Password must be at least 6 characters long.');
+    if (newPassword.length < 8) {
+      setError('Password must be at least 8 characters long.');
       return;
     }
 

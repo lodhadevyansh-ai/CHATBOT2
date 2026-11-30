@@ -1,6 +1,6 @@
 # CHATBOT2-MAIN – UPGRADE ROADMAP
 
-> Derived from `AUDIT.md` (Phase 0). Every task cites the audit finding it resolves (`SEC-xx`, `DB-xx`, `AI-xx`, `F-xx`, `FE-xx`, …). **Status:** Phase 0 and Phase 1A are completed; Phase 1B and later phases have not been started.
+> Derived from `AUDIT.md` (Phase 0). Every task cites the audit finding it resolves (`SEC-xx`, `DB-xx`, `AI-xx`, `F-xx`, `FE-xx`, …). **Status:** Phase 0, Phase 1A, and Phase 1B are completed; Phase 1C and later phases have not been started.
 >
 > **Guiding rules (from the project brief):** keep React + Vite, Node + Express, MongoDB and the existing providers (Gemini, OpenAI, Groq, OpenRouter, DALL-E/Pollinations); no PostgreSQL, Redis, LangChain or other frameworks without a demonstrated need; improve existing services rather than rebuild; migrate incrementally and non-destructively; preserve working functionality; prioritise security, reliability, maintainability.
 
@@ -14,7 +14,7 @@
 flowchart TD
   P0["Phase 0 – Baseline audit (DONE)"]
   P1A["1A Safety net: backups + tests + config + lint (DONE)"]
-  P1B["1B Auth and authorization hardening"]
+  P1B["1B Auth and authorization hardening (DONE)"]
   P1C["1C Socket.IO hardening"]
   P1D["1D MongoDB models + repositories"]
   P1E["1E JSON→Mongo migration + cut-over"]
@@ -90,14 +90,14 @@ Make authentication, authorization, API surface, sockets and persistence safe an
 | 1A.2 ✅ | **Characterization tests** (`node:test`, 30 tests across 5 suites) for config, auth, conversations, memory extraction, and tool-router | TS-01 | P0 | 1A.1 |
 | 1A.3 ✅ | Central validated **config** module (`server/config/index.js`): fail fast if `JWT_SECRET` missing/short in prod; removed 3 fallback secrets; updated `.env.example` and backend consumers | SEC-06, AU-04, DOC-02 | P0 | 1A.2 |
 | 1A.4 ✅ | Fixed ESLint to 0 errors, 0 warnings after tests existed | TS-02 | P1 | 1A.2 |
-| 1B.1 [ ] | Remove the reset-code leak; generate with `crypto.randomInt`, store **hash + expiry + attempts**, single use, generic response, e-mail delivery (dev: console mailer) | SEC-01, F-09 | P0 | 1A.3 |
-| 1B.2 [ ] | `requireAuth` / `optionalAuth` middleware that verifies JWT (pin `HS256`), loads user, sets `req.user`; **delete `resolveUserId` body/query fallbacks**; guests get an ephemeral server-issued session id (not `default_user`) | SEC-02, SEC-11, AZ-01 | P0 | 1A.3 |
-| 1B.3 [ ] | Protect `/memory*`, `/search`, `/translate`, `/generate-image`, `/code-assistant`, `/generate` (guest mode allowed only with strict per-IP quota, no persistence) | SEC-10 | P0 | 1B.2 |
-| 1B.4 [ ] | Add `role` (`user`/`admin`) and `requireAdmin`; guard analytics; remove e-mail directory from non-admin payloads; frontend sends `Authorization` for analytics (and export via `fetch` blob) | SEC-04 | P0 | 1B.2 |
-| 1B.5 [ ] | Rate limiting (login, signup, forgot/reset stricter; AI endpoints per user), request body limits (≈1 MB JSON; larger only on upload route), `helmet`, CORS allow-list from config | SEC-08, 09, 12, 13 | P0 | 1A.3 |
-| 1B.6 [ ] | Input validation schemas (`zod`/`joi`) for every route; uniform response/error envelope; generic auth error messages; error handler that never echoes internals | SEC-15, API-01/02 | P1 | 1B.2 |
-| 1B.7 [ ] | Token strategy: short-lived access token + rotating refresh token (HttpOnly cookie) **or** minimally `tokenVersion` revocation; logout invalidation; account deletion revokes tokens | SEC-14 | P1 | 1D (RefreshToken) |
-| 1B.8 [ ] | Password policy (≥8) and optional e-mail verification | SEC-24 | P2 | 1B.1 |
+| 1B.1 ✅ | Remove the reset-code leak; generate with `crypto.randomInt`, store **hash + expiry + attempts**, single use, generic response, e-mail delivery (`server/utils/mailer.js`) | SEC-01, F-09 | P0 | 1A.3 |
+| 1B.2 ✅ | `requireAuth` / `optionalAuth` middleware that verifies JWT (pin `HS256`), loads user, sets `req.user`; **deleted `resolveUserId` body/query fallbacks**; guests get an ephemeral server-issued session id | SEC-02, SEC-11, AZ-01 | P0 | 1A.3 |
+| 1B.3 ✅ | Protected `/memory*`, `/search`, `/translate`, `/generate-image`, `/code-assistant`, `/generate` (guest mode allowed only with strict per-IP quota, no persistence) | SEC-10 | P0 | 1B.2 |
+| 1B.4 ✅ | Added `role` (`user`/`admin` via `ADMIN_EMAILS`) and `requireAdmin`; guarded analytics; frontend sends `Authorization` for analytics and exports via `fetch` blob | SEC-04 | P0 | 1B.2 |
+| 1B.5 ✅ | Rate limiting (login, signup, forgot/reset stricter; AI endpoints per user/guest), request body limits (`1mb` default; `20mb` on upload routes), `securityHeaders`, CORS allow-list from config | SEC-08, 09, 12, 13 | P0 | 1A.3 |
+| 1B.6 ✅ | Input validation schemas (`server/middleware/validate.js`) rejecting operator keys; generic auth error messages; centralized `errorHandler` that never echoes internals | SEC-15, API-01/02 | P1 | 1B.2 |
+| 1B.7 ✅ | Token revocation via `tokenVersion`, `POST /api/auth/logout`, password-reset & account-deletion invalidation *(rotating HttpOnly `RefreshToken` cookies deferred to Phase 1D)* | SEC-14 | P1 | 1D (RefreshToken) |
+| 1B.8 ✅ | Password policy (≥8 chars enforced backend & frontend) *(optional e-mail verification deferred)* | SEC-24 | P2 | 1B.1 |
 | 1C.1 [ ] | Socket.IO `io.use` JWT middleware; remove client-supplied identity branch in `user:authenticate`; per-user rooms `user:<id>`; presence limited to what is needed (no ids for guests) | SEC-05, 17 | P0 | 1B.2 |
 | 1C.2 [ ] | **Remove global `io.emit('instant_message_received')` and global bot-typing**; emit to the requesting user's room only | SEC-03 | P0 | 1C.1 |
 | 1C.3 [ ] *(Optional)* | Event schemas + throttling; drop unused `message:send_instant`; origin allow-list | SEC-17 | P2 | 1C.1 |
@@ -515,5 +515,5 @@ Final README, diagrams, screenshots/demo, resume text with verified metrics, sec
 | TS-01, TS-02 | 1A.2, 1A.4, Phase 7 |
 | DEP-01…05, DOC-01/02 | 1E.4, 7.8, 7.9, 8.2 |
 
-*End of roadmap. Phase 1A is complete; Phase 1B has not been started.*
+*End of roadmap. Phase 1A and Phase 1B are complete; Phase 1C has not been started.*
 

@@ -61,7 +61,7 @@ public class Fib {
   }
 ];
 
-export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedModel = 'auto' }) {
+export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedModel = 'auto', token }) {
   const [code, setCode] = useState('');
   const [language, setLanguage] = useState('auto');
   const [activeTab, setActiveTab] = useState('full'); // 'full' | 'explain' | 'bugs' | 'optimize' | 'complexity'
@@ -90,9 +90,11 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
     setActiveTab(mode);
 
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
       const response = await fetch('/api/chat/code-assistant', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           code: code,
           language: language,

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import './AnalyticsDashboardModal.css';
 import { TrashIcon } from './Icons';
 
-export function AnalyticsDashboardModal({ isOpen, onClose }) {
+export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'admin'
   const [timeRange, setTimeRange] = useState('all'); // 'today' | '7days' | '30days' | 'all'
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -14,8 +14,13 @@ export function AnalyticsDashboardModal({ isOpen, onClose }) {
   const fetchAnalytics = useCallback(async () => {
     try {
       setError(null);
-      const res = await fetch(`/api/analytics/overview?timeRange=${timeRange}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      const headers = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch(`/api/analytics/overview?timeRange=${timeRange}`, { headers });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || `HTTP ${res.status} ${res.statusText}`);
+      }
       const json = await res.json();
       if (json.success && json.data) {
         setData(json.data);
@@ -28,7 +33,7 @@ export function AnalyticsDashboardModal({ isOpen, onClose }) {
     } finally {
       setLoading(false);
     }
-  }, [timeRange]);
+  }, [timeRange, token]);
 
   useEffect(() => {
     if (isOpen) {
@@ -49,8 +54,27 @@ export function AnalyticsDashboardModal({ isOpen, onClose }) {
     };
   }, [isOpen, autoRefresh, fetchAnalytics]);
 
-  const handleExport = () => {
-    window.open('/api/analytics/export', '_blank');
+  const handleExport = async () => {
+    try {
+      const headers = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch('/api/analytics/export', { headers });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `chatbot-analytics-report-${Date.now()}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      alert('Failed to export analytics: ' + err.message);
+    }
   };
 
   const handleResetAnalytics = async () => {
@@ -58,8 +82,13 @@ export function AnalyticsDashboardModal({ isOpen, onClose }) {
       return;
     }
     try {
-      const res = await fetch('/api/analytics/reset', { method: 'POST' });
+      const headers = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch('/api/analytics/reset', { method: 'POST', headers });
       const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || `HTTP ${res.status}`);
+      }
       if (json.success) {
         setResetMessage('Analytics metrics reset successfully!');
         setTimeout(() => setResetMessage(null), 4000);
