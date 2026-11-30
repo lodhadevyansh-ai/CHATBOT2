@@ -1,0 +1,519 @@
+# CHATBOT2-MAIN – UPGRADE ROADMAP
+
+> Derived from `AUDIT.md` (Phase 0). Every task cites the audit finding it resolves (`SEC-xx`, `DB-xx`, `AI-xx`, `F-xx`, `FE-xx`, …). **Status:** Phase 0 and Phase 1A are completed; Phase 1B and later phases have not been started.
+>
+> **Guiding rules (from the project brief):** keep React + Vite, Node + Express, MongoDB and the existing providers (Gemini, OpenAI, Groq, OpenRouter, DALL-E/Pollinations); no PostgreSQL, Redis, LangChain or other frameworks without a demonstrated need; improve existing services rather than rebuild; migrate incrementally and non-destructively; preserve working functionality; prioritise security, reliability, maintainability.
+
+**Legend.** Priority: **P0** blocker · **P1** essential · **P2** important · **P3** optional. Completion status: **✅** completed · **[ ]** not started (with `[Optional]` noted for optional enhancements).
+
+---
+
+## 0. Dependency-aware phase sequence
+
+```mermaid
+flowchart TD
+  P0["Phase 0 – Baseline audit (DONE)"]
+  P1A["1A Safety net: backups + tests + config + lint (DONE)"]
+  P1B["1B Auth and authorization hardening"]
+  P1C["1C Socket.IO hardening"]
+  P1D["1D MongoDB models + repositories"]
+  P1E["1E JSON→Mongo migration + cut-over"]
+  P2["Phase 2 – AI service refactor"]
+  P3["Phase 3 – Memory + RAG"]
+  P4["Phase 4 – Tool calling + agents"]
+  P5["Phase 5 – Feature improvements"]
+  P6["Phase 6 – Frontend / UX"]
+  P7["Phase 7 – Testing, ops, CI/CD"]
+  P8["Phase 8 – GitHub + résumé"]
+  P0 --> P1A --> P1B --> P1C
+  P1A --> P1D --> P1E
+  P1B --> P1E
+  P1E --> P2
+  P1B --> P2
+  P2 --> P3 --> P4
+  P2 --> P5
+  P1E --> P5
+  P2 --> P6
+  P1B --> P6
+  P1E --> P7
+  P2 --> P7
+  P3 --> P7
+  P4 --> P7
+  P5 --> P7
+  P6 --> P7
+  P7 --> P8
+```
+
+**Hard ordering constraints**
+
+| Must finish first | Before | Reason |
+|---|---|---|
+| 1A (safety-net tests, central config) | everything that changes code | Provides regression protection and one config/secret source |
+| 1B (auth/authz) | 1E data migration, Phase 2, Phase 6 | New repositories and endpoints must be built on the correct identity model; `userId` must come from the JWT |
+| 1D (models/repositories) | 1E, Phase 3 | Migration and memory/RAG need the target schema |
+| SEC-07 purge of `server/data` from git | Phase 8 (publishing) and ideally before any push | Hashes/PII in history |
+| 1E (single source of truth in Mongo) | Phase 2 usage tracking, Phase 5 analytics rewrite | Avoids building on the JSON store |
+| Phase 2 (provider abstraction, usage, streaming) | Phases 3, 4, 6 (model picker, streaming UI) | RAG/agents/UI depend on a clean AI core |
+| Phase 3 (memory/RAG) | Phase 4 (agents using retrieval) | Agents use retrieval as a tool |
+
+**Suggested effort (student-realistic, indicative only):** P1 ≈ 2–3 weeks, P2 ≈ 1–2 weeks, P3 ≈ 2 weeks, P4 ≈ 1–2 weeks, P5 ≈ 1–2 weeks, P6 ≈ 1–2 weeks, P7 ≈ 1–2 weeks, P8 ≈ 3–5 days. These are estimates, not measurements.
+
+---
+
+## Phase 0 – Baseline Audit ✅ (completed by this audit)
+
+| Item | Detail |
+|---|---|
+| Objective | Evidence-based baseline of features, architecture, security, data, APIs, dependencies, build/lint status |
+| Deliverables | `AUDIT.md`, `UPGRADE_ROADMAP.md` |
+| Result summary | Build passes · Lint fails (4 errors, 1 warning) · 0 tests · 29 security findings (3 Critical / 8 High / 10 Medium / 6 Low / 2 Info) · JSON files are the real primary store |
+| Not verified (carry forward) | `npm audit`, live provider calls/model ids, Mongo-connected behaviour (SEC-11, DB-03), ReDoS (SEC-21), browser a11y/responsive checks |
+
+---
+
+## Phase 1 – Security and Database Engineering (**P0 – blocker for all later phases**)
+
+### Objective
+Make authentication, authorization, API surface, sockets and persistence safe and consistent; make MongoDB the real primary database; migrate JSON data incrementally without data loss.
+
+### Existing files involved
+`server/server.js`, `server/middleware/auth.js`, `server/routes/{auth,chat,analytics}.js`, `server/db.js`, `server/db/mongo.js`, `server/models/Memory.js`, `server/services/{memoryService,analyticsService}.js`, `src/App.jsx` (token handling), `src/socket.js`, `src/components/{AuthModal,AnalyticsDashboardModal,DeleteAccountModal}.jsx`, `.env.example`, `.gitignore`, `package.json`.
+
+### New files likely required
+`server/config/index.js` (validated env), `server/middleware/{requireAuth,optionalAuth,requireAdmin,rateLimit,validate,errorHandler}.js`, `server/socket/index.js`, `server/models/{User,Conversation,Message,Attachment,PasswordResetToken,RefreshToken,AnalyticsEvent}.js`, `server/repositories/*.js`, `server/scripts/migrate-json-to-mongo.js` (dry-run first, idempotent), `server/scripts/backup-json.js`, `server/utils/mailer.js` (or a dev "console mailer"), `tests/` skeleton.
+
+### Tasks in implementation order
+
+| # | Task | Fixes | Priority | Depends on |
+|---|---|---|---|---|
+| 1A.1 ✅ | **Back up** `server/data/*.json` outside git; verified SHA-256 checksums (`docs/PHASE_1A_REPORT.md`) | DB-01 | P0 | – |
+| 1A.2 ✅ | **Characterization tests** (`node:test`, 30 tests across 5 suites) for config, auth, conversations, memory extraction, and tool-router | TS-01 | P0 | 1A.1 |
+| 1A.3 ✅ | Central validated **config** module (`server/config/index.js`): fail fast if `JWT_SECRET` missing/short in prod; removed 3 fallback secrets; updated `.env.example` and backend consumers | SEC-06, AU-04, DOC-02 | P0 | 1A.2 |
+| 1A.4 ✅ | Fixed ESLint to 0 errors, 0 warnings after tests existed | TS-02 | P1 | 1A.2 |
+| 1B.1 [ ] | Remove the reset-code leak; generate with `crypto.randomInt`, store **hash + expiry + attempts**, single use, generic response, e-mail delivery (dev: console mailer) | SEC-01, F-09 | P0 | 1A.3 |
+| 1B.2 [ ] | `requireAuth` / `optionalAuth` middleware that verifies JWT (pin `HS256`), loads user, sets `req.user`; **delete `resolveUserId` body/query fallbacks**; guests get an ephemeral server-issued session id (not `default_user`) | SEC-02, SEC-11, AZ-01 | P0 | 1A.3 |
+| 1B.3 [ ] | Protect `/memory*`, `/search`, `/translate`, `/generate-image`, `/code-assistant`, `/generate` (guest mode allowed only with strict per-IP quota, no persistence) | SEC-10 | P0 | 1B.2 |
+| 1B.4 [ ] | Add `role` (`user`/`admin`) and `requireAdmin`; guard analytics; remove e-mail directory from non-admin payloads; frontend sends `Authorization` for analytics (and export via `fetch` blob) | SEC-04 | P0 | 1B.2 |
+| 1B.5 [ ] | Rate limiting (login, signup, forgot/reset stricter; AI endpoints per user), request body limits (≈1 MB JSON; larger only on upload route), `helmet`, CORS allow-list from config | SEC-08, 09, 12, 13 | P0 | 1A.3 |
+| 1B.6 [ ] | Input validation schemas (`zod`/`joi`) for every route; uniform response/error envelope; generic auth error messages; error handler that never echoes internals | SEC-15, API-01/02 | P1 | 1B.2 |
+| 1B.7 [ ] | Token strategy: short-lived access token + rotating refresh token (HttpOnly cookie) **or** minimally `tokenVersion` revocation; logout invalidation; account deletion revokes tokens | SEC-14 | P1 | 1D (RefreshToken) |
+| 1B.8 [ ] | Password policy (≥8) and optional e-mail verification | SEC-24 | P2 | 1B.1 |
+| 1C.1 [ ] | Socket.IO `io.use` JWT middleware; remove client-supplied identity branch in `user:authenticate`; per-user rooms `user:<id>`; presence limited to what is needed (no ids for guests) | SEC-05, 17 | P0 | 1B.2 |
+| 1C.2 [ ] | **Remove global `io.emit('instant_message_received')` and global bot-typing**; emit to the requesting user's room only | SEC-03 | P0 | 1C.1 |
+| 1C.3 [ ] *(Optional)* | Event schemas + throttling; drop unused `message:send_instant`; origin allow-list | SEC-17 | P2 | 1C.1 |
+| 1D.1 [ ] | Define Mongoose models + indexes from `AUDIT.md §10.4`: `User`, `Conversation`, `Message`, `Attachment` (bytes in GridFS or object storage), `Memory` (extend), `AnalyticsEvent`, `PasswordResetToken`, `RefreshToken` | DB-01, 05 | P0 | 1A.3 |
+| 1D.2 [ ] | Repositories (`UserRepo`, `ConversationRepo`, …) used by routes; **unique indexes** on username/email handle E11000 (fixes signup race); `mongoose.set('sanitizeFilter', true)` | DB-05, SEC-11 | P0 | 1D.1 |
+| 1D.3 [ ] | Mongo startup policy: fail-fast (or explicit degraded mode with visible status); remove `getMongoStatus().uri`; readiness endpoint | DB-06, SEC-22 | P1 | 1D.1 |
+| 1E.1 [ ] | **Migration script**: dry-run report → backup → idempotent upsert of users, conversations→(Conversation, Message), attachments→Attachment, memories (dedupe the Mongo/JSON copies, prefer newest `updatedAt`), analytics→AnalyticsEvent (aggregate import); preserve original UUIDs as `legacyId` | DB-01/03 | P0 | 1D.2 |
+| 1E.2 [ ] | **Shadow period**: routes read/write Mongo; JSON store becomes read-only fallback behind a flag; compare counts/checksums; then remove `db.js` and JSON writes | DB-01/02/04 | P0 | 1E.1 |
+| 1E.3 [ ] | Deletion service: delete user ⇒ conversations, messages, attachments, memories, tokens, analytics linkage | SEC-19, DB-07 | P1 | 1D.2 |
+| 1E.4 [ ] | **Untrack and ignore `server/data/`**; purge history (`git filter-repo`); rotate JWT secret and force password resets for the 3 existing accounts | SEC-07, DEP-01 | P0 | 1E.2 |
+| 1E.5 [ ] *(Optional)* | Scheduled `mongodump`/export script and restore doc | DB backup gap | P2 | 1E.2 |
+
+### Priority
+P0 (everything except 1B.7–1B.8, 1C.3, 1E.5 which are P1–P2).
+
+### Dependencies
+Phase 0 only; internal order as in the table (1A → 1B/1D → 1C/1E).
+
+### Potential risks
+- Breaking existing sessions (new secret/algorithm): communicate re-login; keep a short dual-verify window only if needed.
+- Migration data loss: mitigated by backups, dry-run, idempotency, count/checksum comparison, and keeping JSON read-only until verified.
+- Guest-mode changes alter UX: keep guest chat working in-memory with quotas.
+- E-mail provider not available locally: ship a console/ethereal dev mailer.
+- Attachment storage choice (GridFS vs filesystem) – pick the simplest that avoids base64 in documents.
+
+### Testing requirements
+Auth matrix (no/forged/expired/foreign token on every route); `userId` in body/query ignored; operator-injection body rejected; reset flow (code never in response, attempt limit, expiry, single use); rate-limit tests; socket tests (unauthenticated policy, spoof attempt rejected, no cross-user events); migration tests (idempotent, dry-run, round-trip counts); unique-index race test; deletion completeness test.
+
+### Acceptance criteria
+- No endpoint returns or accepts a client-asserted identity; every private route requires a valid JWT.
+- `forgot-password` response contains no secret; codes are hashed, expire, are attempt-limited.
+- A second browser/socket never receives another user's AI response or memories.
+- Analytics endpoints reject non-admins.
+- Starting the server without a valid `JWT_SECRET` fails with a clear error.
+- All users/conversations/messages/memories/analytics are read from and written to MongoDB; `server/data/` is untracked and absent from history; migration reports zero diffs.
+- `npm run lint` and the characterization + security test suites pass.
+
+### Expected deliverables
+Hardened auth/authz layer; socket module; Mongo models + repositories; migration + backup scripts; test suite; updated `.env.example`; short `SECURITY.md`/changelog entry; verified-clean git history.
+
+---
+
+## Phase 2 – Backend and AI Architecture (**P1**)
+
+### Objective
+Decompose `aiService.js` into maintainable modules while preserving all current providers and behaviour; add robust fallback, error handling, usage tracking and streaming.
+
+### Existing files involved
+`server/services/aiService.js`, `imageService.js`, `translationService.js`, `routes/chat.js`, `analyticsService.js`, `src/App.jsx` (request/response handling), `src/components/Header.jsx` (model list).
+
+### New files likely required
+`server/ai/providers/{gemini,openai,groq,openrouter}.js` (adapters), `server/ai/providerRegistry.js`, `server/ai/modelRouter.js`, `server/ai/contextBuilder.js`, `server/ai/promptTemplates.js`, `server/ai/errors.js`, `server/ai/searchService.js` (extracted web search), `server/config/models.json` (model ids), `server/routes/models.js`, `server/utils/fetchWithTimeout.js`.
+
+### Tasks in implementation order
+
+| # | Task | Fixes | Priority | Depends on |
+|---|---|---|---|---|
+| 2.1 [ ] | Extend characterization tests with **mocked-HTTP provider contract tests** (success, 429, 401, timeout, malformed) against the *current* functions | AI-01, TS-01 | P1 | Phase 1A |
+| 2.2 [ ] | Extract provider adapters with one interface `generate({system, messages, images, tools, stream, signal})` → `{text, usage, provider, model}`; keep the same models (moved to `config/models.json`); remove the duplicate Gemini REST loop (or keep as a single fallback) | AI-01, AI-08, PF-03 | P1 | 2.1 |
+| 2.3 [ ] | `contextBuilder`: single place for system prompt, memory block, document block, history windowing (token budgeting), delimited untrusted content; fix Gemini to use `systemInstruction` and make the "current news rules" prompt apply **only** to search-grounded turns | AI-02, SEC-16 | P1 | 2.2 |
+| 2.4 [ ] | `modelRouter`: respect explicit user choice; **capability flags** (vision, search, long-context) so image requests skip incapable providers; health tracking (simple circuit breaker) | AI-04, AI-03 | P1 | 2.2 |
+| 2.5 [ ] | Uniform error taxonomy (auth/quota/unavailable/timeout/bad-request); per-attempt timeout via `AbortSignal.timeout`; bounded retries with backoff; return `{provider, model, usage, fallbackFrom}` to the client | AI-03, AI-06 | P1 | 2.2 |
+| 2.6 [ ] | Persist usage/latency/provider as `AnalyticsEvent`/`Message.usage` (actual provider, not requested) | F-06, AI-06 | P1 | Phase 1E |
+| 2.7 [ ] | Extract `searchService` from `aiService.js` (RSS/DDG/Wikipedia) with timeouts and parallel sources; keep Gemini grounding path | PF-03 | P2 | 2.2 |
+| 2.8 [ ] | Delete dead offline engine and unused imports (lint errors) once tests cover behaviour; keep offline *code analysis* only if clearly labelled | AI-07 | P2 | 2.1 |
+| 2.9 [ ] | **Streaming**: SSE (or Socket.IO per-user room) streaming for OpenAI/Groq/Gemini adapters; non-streaming remains fallback; frontend stop = real abort | F-03, streaming gap | P1 | 2.2 + Phase 6 hooks |
+| 2.10 [ ] | Server-side persistence on generate (user + assistant `Message` saved atomically with usage), removing the client's second upload | API-04, PF-01 | P1 | Phase 1E |
+| 2.11 [ ] *(Optional)* | `GET /api/models` driving the frontend model picker (adds Groq, accurate labels) | FE-08 | P2 | 2.4 |
+| 2.12 [ ] | Translation: pick **one** mechanism (native LLM output language) and keep `/translate` for on-demand message translation; bound concurrency; prefer an official translation API if available | AI-05, SEC-26 | P2 | 2.2 |
+
+### Priority
+P1 (2.7, 2.8, 2.11, 2.12 P2).
+
+### Dependencies
+Phase 1A (tests/config), 1B (auth), 1E (Mongo) for tasks 2.6 and 2.10.
+
+### Potential risks
+Behaviour drift in prompts/answers (mitigate with golden-output tests on mocks); provider SDK differences for streaming; model ids unverified (**Unable to verify** in audit) – validate against provider docs/keys before locking `models.json`; SSE through the Vite proxy.
+
+### Testing requirements
+Adapter contract tests per provider with HTTP mocks; router tests (capability skip, explicit choice, fallback order); context-builder tests (windowing, injection delimiting); abort/timeout tests; streaming integration test with a fake provider; analytics event shape tests.
+
+### Acceptance criteria
+- `aiService.js` replaced by modules each < ~300 lines; no duplicated prompt-assembly code.
+- Every response reports the provider/model that actually answered and token usage when available.
+- A forced 429/timeout on the primary provider falls back deterministically within a bounded total time.
+- Image prompts never reach a provider without vision support.
+- Streaming works end-to-end and "Stop" cancels upstream work.
+- Lint passes; all previously passing behaviours still pass.
+
+### Expected deliverables
+`server/ai/*` modules, model config, usage persistence, streaming endpoint, updated tests, architecture diagram (see AUDIT §12.4).
+
+---
+
+## Phase 3 – AI Memory and RAG (**P1/P2**)
+
+### Objective
+Turn the heuristic key/value memory into a reliable memory system and add real document retrieval (chunking, embeddings, vector search, multi-document Q&A, citations) using the existing MongoDB and providers.
+
+### Existing files involved
+`server/services/memoryService.js`, `server/models/Memory.js`, `server/services/fileParserService.js`, `server/ai/contextBuilder.js` (Phase 2), `src/components/AIMemoryModal.jsx`, `src/App.jsx` (attachments, citations rendering).
+
+### New files likely required
+`server/models/{Document,DocumentChunk}.js`, `server/rag/{chunker,embedder,retriever,citations}.js`, `server/routes/documents.js`, `server/services/embeddingService.js`, `src/components/DocumentLibrary.jsx` (or panel), `src/components/CitationList.jsx`.
+
+### Tasks in implementation order
+
+| # | Task | Fixes | Priority | Depends on |
+|---|---|---|---|---|
+| 3.1 [ ] | Build a **labelled memory test set** (precision/recall on "I am tired", "my code is …", real facts) as the quality baseline | F-04 | P1 | Phase 2.1 |
+| 3.2 [ ] | Memory extraction v2: LLM-assisted structured extraction (JSON schema) with confidence + user confirmation for low-confidence items; keep regex as cheap pre-filter; stop overwriting `name` from weak matches | F-04 | P1 | 3.1, Phase 2 |
+| 3.3 [ ] | Memory CRUD completeness: edit UI/endpoint (PATCH), provenance (`source`, `confidence`, `lastUsedAt`), pagination, per-user isolation tests | memory gaps | P1 | Phase 1E |
+| 3.4 [ ] | Embeddings for memories (provider embeddings API already available via Gemini/OpenAI keys) + relevance-ranked retrieval (top-k) instead of injecting all memories | audit §13 | P2 | 3.3 |
+| 3.5 [ ] | **Document ingestion**: upload once → store original (Attachment), extract text (existing parsers + limits/magic-byte validation), **chunk** (semantic/size-overlap), embed, store `DocumentChunk` with `userId`, `documentId`, `page` | F-07, SEC-18 | P1 | 3.4, Phase 1D |
+| 3.6 [ ] | **Vector search**: MongoDB Atlas Vector Search if on Atlas; otherwise local cosine similarity over per-user chunks with a hard cap (acceptable at personal scale) behind a `retriever` interface | – | P1 | 3.5 |
+| 3.7 [ ] | Retrieval in chat: top-k chunks injected as **delimited, labelled** context; conversation-scoped and global document scopes; multi-document Q&A | F-07, SEC-16 | P1 | 3.6, Phase 2.3 |
+| 3.8 [ ] | **Source citations**: chunk ids → `[1]`-style citations with filename/page, rendered in UI; verify citations map to retrieved chunks | – | P1 | 3.7 |
+| 3.9 [ ] *(Optional)* | Hybrid search (keyword + vector), re-ranking, reprocess/delete document, usage quotas | – | P3 | 3.7 |
+
+### Priority
+P1 (3.4, 3.6 conditional P2; 3.9 optional).
+
+### Dependencies
+Phase 1 (Mongo, authz), Phase 2 (context builder, provider adapters incl. embeddings).
+
+### Potential risks
+Embedding cost/rate limits; vector search availability on non-Atlas MongoDB (use local cosine fallback); chunking quality; prompt injection inside documents (delimit + never treat as instructions); PDF scans without text (OCR out of scope unless optional).
+
+### Testing requirements
+Chunker unit tests (boundaries/overlap); retriever tests with fixed vectors; citation mapping tests; isolation tests (user A cannot retrieve user B chunks); fixture PDFs/DOCX/TXT; injection fixtures; evaluation set with expected source chunks (report recall@k – **only publish measured numbers**).
+
+### Acceptance criteria
+- Uploading a PDF once allows follow-up questions in later turns without re-uploading.
+- Answers cite the source document/page; citations resolve to stored chunks.
+- Multi-document questions retrieve from several files.
+- Memory retrieval is relevance-based; extraction test-set precision meets the agreed threshold.
+- No cross-user retrieval in tests.
+
+### Expected deliverables
+Memory v2, document ingestion + retrieval pipeline, citation UI, evaluation script and measured results.
+
+---
+
+## Phase 4 – Agents and Deep Research (**P2/P3**)
+
+### Objective
+Replace keyword tool routing with structured tool calling, then add controlled agent orchestration and a bounded deep-research mode.
+
+### Existing files involved
+`server/services/toolsService.js`, `server/ai/*`, `server/ai/searchService.js`, `routes/chat.js`, `src/App.jsx`.
+
+### New files likely required
+`server/tools/{registry,calculator,weather,currency,wikipedia,github,webSearch,retrieve,…}.js` (each with JSON schema, timeout, permission scope), `server/agents/{orchestrator,researchAgent,codingAgent,documentAgent}.js`, `server/agents/limits.js`, `src/components/ToolCallTrace.jsx`.
+
+### Tasks in implementation order
+
+| # | Task | Fixes | Priority | Depends on |
+|---|---|---|---|---|
+| 4.1 [ ] | Tool **registry** with JSON-schema definitions, per-tool timeout, argument validation, user-permission scope; port *real* tools (calculator with a safe parser, weather, Wikipedia, GitHub incl. repo/issue read, live currency API, web search, document retrieval) | F-01, F-02, SEC-23/27 | P1 | Phase 2 |
+| 4.2 [ ] | **Remove or clearly label mock tools** (crypto, movie, book, stopwatch, regex tester, URL shortener, image search); keep the genuinely local ones (UUID, hash, base64, JSON, units, BMI…) as registry tools | F-02 | P1 | 4.1 |
+| 4.3 [ ] | Function-calling loop through adapters that support it (Gemini/OpenAI/Groq-OpenAI-compat); **delete the keyword router** (`executeToolIfMatched`) after regression tests (probe prompts) pass | F-01 | P1 | 4.1 |
+| 4.4 [ ] | Execution control: max steps, max tool calls, per-tool allow-list per request, total wall-clock budget, cost budget, cancellation, audit log of tool calls (shown in UI) | AI-06, safety | P1 | 4.3 |
+| 4.5 [ ] *(Optional)* | Specialised agents (coding, document, research) as *prompt + tool-set presets* on the same orchestrator (no new framework) | – | P2 | 4.3 |
+| 4.6 [ ] *(Optional)* | **Deep research**: plan → multi-query search → fetch/summarise sources (SSRF-safe fetcher, domain rules) → synthesise with citations; progress via per-user socket events; hard step/time limits | – | P3 | 4.4, Phase 3.8 |
+| 4.7 [ ] *(Optional)* | Human-in-the-loop confirmation for side-effecting tools (none currently exist; design hook only) | – | P3 | 4.4 |
+
+### Priority
+P1 for 4.1–4.4; P2/P3 optional for the rest.
+
+### Dependencies
+Phase 2 (adapters with tool support), Phase 3 (retrieval tool, citations).
+
+### Potential risks
+Provider differences in tool-call formats; runaway loops/cost (mitigated by 4.4); SSRF/prompt injection from fetched pages; free providers (OpenRouter free models) may lack tool support → capability flags.
+
+### Testing requirements
+Tool schema/validation tests; golden tests that the former false-positive prompts no longer trigger tools; loop-limit tests; mocked multi-step agent traces; SSRF fetcher tests (private IP/DNS rebinding blocked); permission tests.
+
+### Acceptance criteria
+- "tell me something interesting" no longer returns a crypto price; every tool call is model-decided, schema-validated and logged.
+- No tool returns fabricated data; failures return explicit errors.
+- Agent runs terminate within configured step/time/cost limits and can be cancelled.
+
+### Expected deliverables
+Tool registry, agent orchestrator, execution limits, tool-trace UI, regression suite.
+
+---
+
+## Phase 5 – Existing Feature Improvements (**P2**)
+
+### Objective
+Raise the quality of existing capabilities without adding duplicate features.
+
+### Existing files involved
+`aiService`/`ai/*` (code assistant), `fileParserService.js`, `imageService.js`, `translationService.js`, `analyticsService.js`, `routes/analytics.js`, `CodeAssistantModal.jsx`, `AnalyticsDashboardModal.jsx`, `MultiLanguageModal.jsx`, `VoiceAssistantControls.jsx`, `PromptLibraryModal.jsx`, `GlobalSearchModal.jsx`.
+
+### New files likely required
+`server/models/Prompt.js` + `routes/prompts.js`, `server/services/imageHistory` (or `Attachment` reuse), `server/routes/analyticsAdmin.js`, `server/services/codeAnalysis.js` (optional static analysis).
+
+### Tasks in implementation order
+
+| Area | Task | Fixes | Priority | Depends on |
+|---|---|---|---|---|
+| Coding assistant | Use structured JSON outputs per mode; syntax-aware language detection; remove or clearly label heuristic offline analyser; optional sandboxed execution **only** via an isolated runner ([ ] *(Optional)* P3, Docker/WASM) | audit §15 | P2 | Phase 2 |
+| Document intelligence | Large-file limits, OCR for scanned PDFs ([ ] *(Optional)* optional), table extraction, `.doc` handling, per-document summary on ingest, reuse Phase 3 ingestion | F-07/08, SEC-18 | P2 | Phase 3 |
+| Web search | Replace regex scraping with an official search API (key-based) or keep scraping behind an interface with caching; date/credibility metadata; citations in answers | audit §16 | P2 | Phase 4.1 |
+| Image capabilities | Persist generated images (`Attachment`) + gallery/history; moderation hook; show provider; **image understanding** capability-aware routing (done in Phase 2) | audit §17 | P2 | Phase 1D, 2.4 |
+| Voice | Language/voice persistence per account; push-to-talk and clear recording states; fix `continuous`/interim UX; optional server STT/TTS ([ ] *(Optional)* P3) | audit §17 | P3 | Phase 6 |
+| Translation | Official API; translation history per message; cache; reduce duplication of language lists (single source from `/api/languages`) | AI-05, MT-02 | P2 | Phase 2.12 |
+| Analytics | Event-based `AnalyticsEvent` queries/aggregations; fix guest/double counts; actual provider stats; token usage and cost estimates; admin-only; CSV/JSON export via authenticated fetch; date-range with timezone | F-05/06, SEC-04 | P1 | Phase 1B, 1E, 2.6 |
+| Prompt library | Server-side per-user custom prompts (migrate localStorage once), categories/tags, pagination, import/export | FE-07, MT-01 | P2 | Phase 1E |
+| Search | Mongo text indexes, pagination, filters (date/type), file-content search over extracted text | PF-02, F-08 | P2 | Phase 1E, 3.5 |
+
+### Priority
+Analytics P1; others P2/P3.
+
+### Dependencies
+Phases 1, 2 (and 3/4 where noted).
+
+### Potential risks
+Scope creep (keep to existing features); third-party API keys/costs; execution sandbox is high-risk – keep optional/off by default.
+
+### Testing requirements
+Per-feature API tests; analytics aggregation tests with fixtures; search relevance/pagination tests; image history ownership tests; localStorage→server prompt migration test.
+
+### Acceptance criteria
+- Analytics numbers match test fixtures; actual provider/usage visible; admin-only.
+- Prompts/images/translations are per-account and persistent.
+- Search is paginated and indexed; no attachment bytes in list responses.
+- Code assistant never presents heuristic output as an AI analysis.
+
+### Expected deliverables
+Improved features listed above with tests and updated docs.
+
+---
+
+## Phase 6 – Frontend and UI/UX (**P2**)
+
+### Objective
+Make the React app maintainable, accessible and responsive and expose the new backend capabilities (streaming, model picker, citations) **without redesigning the visual identity**.
+
+### Existing files involved
+`src/App.jsx`, `src/App.css`, all `src/components/*`, `src/socket.js`, `src/constants/*`, `vite.config.js`.
+
+### New files likely required
+`src/api/client.js`, `src/hooks/{useAuth,useConversations,useMemories,useSpeech,useSocket,useChatStream}.js`, `src/components/chat/{ChatInput,ChatMessage,FormattedMessage,GeneratedImageCard,ImageLightbox}.jsx`, `src/components/ui/{Modal,Toast,ConfirmDialog,ErrorBoundary}.jsx`, `src/context/AuthContext.jsx`.
+
+### Tasks in implementation order
+
+| # | Task | Fixes | Priority | Depends on |
+|---|---|---|---|---|
+| 6.1 [ ] | Extract an API client (base URL from env, auth header, error normalisation, 401 handling) and replace ad hoc `fetch` calls | audit §6 | P1 | Phase 1B |
+| 6.2 [ ] | Split `App.jsx`: move components to files, introduce hooks/Context; no behaviour change; add component tests first | FE-01 | P2 | 6.1, tests |
+| 6.3 [ ] | Replace mini-markdown with a sanitised markdown renderer (lists, tables, links, inline code, LaTeX/code highlighting); block/proxy remote images | FE-02, SEC-16 | P2 | – |
+| 6.4 [ ] | Chat improvements: streaming rendering, real Stop (`AbortController`), regenerate, edit-and-resend, copy, per-message provider/usage badge, citations list (Phase 3) | F-03 | P1 | Phase 2.9, 3.8 |
+| 6.5 [ ] | Model selection from `/api/models` (add Groq, accurate labels, capability hints) | FE-08 | P2 | Phase 2.11 |
+| 6.6 [ ] | Shared accessible `Modal` (role=dialog, focus trap, Esc, aria-labelledby), `aria-live` for typing/streaming, keyboard navigation, `jsx-a11y` lint | FE-03 | P2 | 6.2 |
+| 6.7 [ ] | Responsive pass: mobile sidebar drawer, touch targets, breakpoints in every component CSS (verify in browser); consolidate duplicated CSS | FE-05 | P2 | 6.2 |
+| 6.8 [ ] | Toasts/confirm dialogs replacing `alert`/`confirm`; error boundary; consistent loading/empty/error states; accurate storage messages | FE-04/06 | P2 | 6.2 |
+| 6.9 [ ] | Analytics UI: admin-only gate, authenticated export, accurate provider/usage charts; document library + memory management UI for Phase 3 | audit §18 | P2 | Phase 5 |
+| 6.10 [ ] *(Optional)* | Code-split modals (`React.lazy`), `React.memo` on message list, virtualised long chats | PF | P3 | 6.2 |
+
+### Priority
+P1 (6.1, 6.4); P2 for the rest; 6.10 optional.
+
+### Dependencies
+Phases 1B (auth), 2 (streaming, models), 3 (citations).
+
+### Potential risks
+Regression from refactors (mitigate with tests first); visual drift; markdown/image sanitisation gaps; accessibility fixes touching many CSS files.
+
+### Testing requirements
+React Testing Library for hooks/components; Playwright smoke (login, chat, stop, upload, memory, language); axe accessibility checks; manual responsive checks at 360/768/1280 px.
+
+### Acceptance criteria
+- `App.jsx` ≤ ~300 lines; no component > ~400 lines.
+- Streaming responses render incrementally; Stop aborts the request.
+- All modals pass automated a11y checks; keyboard-only flow works.
+- Layout usable at 360 px width.
+- No native `alert/confirm` remain.
+
+### Expected deliverables
+Refactored frontend structure, accessible modal system, streaming chat UI, model picker, citations UI, responsive CSS, UI test suite.
+
+---
+
+## Phase 7 – Testing and Production Readiness (**P1**)
+
+### Objective
+Establish automated quality gates, observability and reproducible deployment.
+
+### Existing files involved
+`package.json`, `eslint.config.js`, `vite.config.js`, `dev.js`, `server/server.js`, `.gitignore`, `.env.example`.
+
+### New files likely required
+`vitest.config.js`, `tests/{unit,integration,e2e}/…`, `server/utils/logger.js` (pino), `server/middleware/requestId.js`, `server/routes/health.js` (liveness/readiness), `Dockerfile`, `docker-compose.yml` (app + MongoDB), `.dockerignore`, `.github/workflows/ci.yml`, `.nvmrc` / `engines`, `docs/DEPLOYMENT.md`.
+
+### Tasks in implementation order
+
+| # | Task | Fixes | Priority | Depends on |
+|---|---|---|---|---|
+| 7.1 [ ] | Consolidate test tooling (Vitest, Supertest, mongodb-memory-server, RTL, Playwright); scripts `test`, `test:ci`, `lint`, `build`; coverage report | TS-01 | P1 | Phase 1A |
+| 7.2 [ ] | Security regression suite (auth matrix, injection, rate limit, socket isolation, upload limits) running in CI | SEC-* | P1 | Phase 1 |
+| 7.3 [ ] | AI provider mocks (HTTP-level) and fixture-based E2E for chat/RAG/tools; deterministic, no paid calls | AI testing | P1 | Phases 2–4 |
+| 7.4 [ ] | Structured logging (pino) with redaction, request ids, log levels; remove prompt logging | SEC-20, MT-03 | P1 | Phase 1B |
+| 7.5 [ ] | Health/readiness endpoints, graceful shutdown (close Mongo/sockets), `unhandledRejection` handling, startup self-checks | DEP-04 | P1 | Phase 1D |
+| 7.6 [ ] | Performance pass: indexes verified with `explain()`, pagination everywhere, bundle analysis, measured latency/throughput baselines (k6/autocannon) – **record real numbers** | audit §23 | P2 | Phases 1–6 |
+| 7.7 [ ] | Monitoring: basic metrics endpoint (request count/latency/provider errors), optional Sentry-style error reporting | – | P2 | 7.4 |
+| 7.8 [ ] | Docker (multi-stage build, non-root user), `docker-compose` with MongoDB, env validation at boot | DEP-04 | P1 | Phase 1A.3 |
+| 7.9 [ ] | CI/CD (GitHub Actions): install, lint, test, build, `npm audit`, Docker build; dependency cleanup (remove `supersimpledev`, declare/remove `node-fetch`) | DEP-02/03 | P1 | 7.1 |
+| 7.10 [ ] *(Optional)* | Deployment guide for a free/cheap host (Render/Railway/Fly + Atlas), CD on tag | – | P3 | 7.8–7.9 |
+
+### Priority
+P1 (7.6/7.7 P2, 7.10 optional).
+
+### Dependencies
+Parallelisable with earlier phases (tests should grow throughout), but completes after Phases 1–6.
+
+### Potential risks
+Flaky E2E tests; CI time; Atlas vs local Mongo feature differences (vector search); secrets handling in CI.
+
+### Testing requirements
+This phase *is* testing; target: all critical cases in `AUDIT.md §22` implemented; coverage thresholds agreed (set from measured baseline, not arbitrary).
+
+### Acceptance criteria
+- `npm run lint && npm test && npm run build` green locally and in CI.
+- `docker compose up` yields a working app with MongoDB and no manual steps beyond `.env`.
+- Logs contain no prompts/secrets; health/readiness endpoints reflect Mongo state.
+- Documented, measured latency/throughput baselines.
+
+### Expected deliverables
+Test suite + CI pipeline, Dockerfiles, logging/monitoring, deployment docs, measured performance report.
+
+---
+
+## Phase 8 – GitHub and Resume Preparation (**P2**)
+
+### Objective
+Present the project accurately and professionally using **verified** claims only.
+
+### Existing files involved
+`README.md` (currently Vite boilerplate), `.env.example`, `package.json`, `AUDIT.md`, `UPGRADE_ROADMAP.md`.
+
+### New files likely required
+`README.md` (rewrite), `docs/architecture.md` (Mermaid diagrams from AUDIT), `docs/api.md` (OpenAPI optional), `docs/screenshots/*`, `LICENSE`, `CONTRIBUTING.md` (optional), `SECURITY.md`, `docs/RESUME.md` (internal notes, not committed if personal).
+
+### Tasks in implementation order
+
+| # | Task | Priority | Depends on |
+|---|---|---|---|
+| 8.1 [ ] | Confirm repository hygiene: history purged of `server/data`, no secrets, `.env.example` complete, license chosen | P0 | Phase 1E.4 |
+| 8.2 [ ] | Rewrite README: problem, features (only what exists), architecture diagram, stack, setup (Docker + manual), env table, scripts, testing, security notes, roadmap, limitations | P1 | Phase 7 |
+| 8.3 [ ] | Architecture & data-model diagrams (update the AUDIT Mermaid diagrams to the final state) | P1 | Phases 1–5 |
+| 8.4 [ ] | Screenshots/GIF demo (chat with streaming + citations, memory, RAG, analytics, mobile view), optional hosted demo with seeded demo account | P1 | Phase 6 |
+| 8.5 [ ] | **Verified metrics only**: test count/coverage, measured p50/p95 latency from the Phase 7 benchmark, retrieval recall@k from the Phase 3 evaluation, bundle size, number of providers/tools — each with the command that produced it | P1 | Phases 3, 7 |
+| 8.6 [ ] | Résumé bullets and project description (examples below – fill with measured values) | P1 | 8.5 |
+| 8.7 [ ] *(Optional)* | Short blog/LinkedIn write-up; GitHub topics, pinned repo | P3 | 8.2 |
+
+**Résumé description template (fill only with measured facts):**
+> *Full-stack AI chatbot (React, Node/Express, MongoDB, Socket.IO).* Designed a provider-agnostic AI layer (Gemini, OpenAI, Groq, OpenRouter) with capability-aware routing, fallback and streaming; implemented JWT auth with refresh rotation, rate limiting and per-user data isolation; built a RAG pipeline (chunking, embeddings, vector search, cited answers) with measured recall@k of **[X]**; migrated JSON storage to MongoDB with an idempotent, tested migration; added **[N]** automated tests, Docker and GitHub Actions CI. Measured median chat latency **[Y ms]**.
+
+### Priority
+P1 (8.1 P0 before publishing).
+
+### Dependencies
+Phase 7 (metrics, Docker, CI), Phase 6 (screenshots), Phase 1E.4 (history purge).
+
+### Potential risks
+Overstating capabilities (e.g. calling heuristic memory "semantic" or prompt-stuffing "RAG" before they exist); publishing without purging history; leaking API keys in screenshots.
+
+### Testing requirements
+Fresh-clone test: following README on a clean machine yields a running app; link checker for docs; secret scanner (e.g. gitleaks) in CI.
+
+### Acceptance criteria
+- A new developer can run the app from the README in minutes.
+- Every number in README/résumé is reproducible with a documented command.
+- Secret scan and history check pass.
+
+### Expected deliverables
+Final README, diagrams, screenshots/demo, resume text with verified metrics, security/licence files.
+
+---
+
+## Essential vs optional summary
+
+| Essential (do these) | Optional (only if time permits) |
+|---|---|
+| 1A–1E (all P0 items), 2.1–2.6, 2.9–2.10, 3.1–3.8, 4.1–4.4, Analytics rewrite, 6.1–6.9, 7.1–7.9, 8.1–8.6 | 1B.8, 1C.3, 1E.5, 2.11, 3.9, 4.5–4.7, code execution sandbox, OCR, server STT/TTS, 6.10, 7.10, 8.7 |
+
+## Cross-reference: audit finding → roadmap task
+
+| Audit finding | Roadmap task(s) |
+|---|---|
+| SEC-01 | 1B.1 |
+| SEC-02, SEC-11 | 1B.2, 1B.3, 1D.2 |
+| SEC-03 | 1C.2 |
+| SEC-04 | 1B.4, Phase 5 analytics |
+| SEC-05, SEC-17 | 1C.1, 1C.3 |
+| SEC-06 | 1A.3 |
+| SEC-07 | 1E.4 |
+| SEC-08, 09, 10, 12, 13 | 1B.3, 1B.5 |
+| SEC-14, 15 | 1B.6, 1B.7 |
+| SEC-16, 18 | 2.3, 3.5, 3.7, 6.3 |
+| SEC-19 | 1E.3 |
+| SEC-20, 21 | 7.4, input caps in 1B.6 |
+| SEC-22…27 | 1D.3, 4.1, 1B.8, 2.12, 7.4 |
+| DB-01…08 | 1D, 1E |
+| AI-01…09 | Phase 2 |
+| F-01, F-02 | 4.1–4.3 |
+| F-03 | 2.9, 6.4 |
+| F-04, F-07, F-08 | Phase 3, Phase 5 |
+| F-05, F-06 | Phase 5 analytics |
+| FE-01…08 | Phase 6 |
+| TS-01, TS-02 | 1A.2, 1A.4, Phase 7 |
+| DEP-01…05, DOC-01/02 | 1E.4, 7.8, 7.9, 8.2 |
+
+*End of roadmap. Phase 1A is complete; Phase 1B has not been started.*
+

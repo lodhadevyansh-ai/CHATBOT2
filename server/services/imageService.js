@@ -1,4 +1,5 @@
 import fetch from 'node-fetch';
+import { config } from '../config/index.js';
 
 /**
  * AI Image Generation Service
@@ -76,7 +77,7 @@ export function extractImageSubject(prompt) {
  * Call OpenAI DALL-E API if OPENAI_API_KEY is configured
  */
 async function callOpenAIDallE(subject) {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = config.ai.openaiApiKey;
   if (!apiKey) return null;
 
   try {

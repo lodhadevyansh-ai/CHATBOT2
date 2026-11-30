@@ -10,18 +10,19 @@ import authRoutes from './routes/auth.js';
 import chatRoutes from './routes/chat.js';
 import analyticsRoutes from './routes/analytics.js';
 import { connectDB } from './db/mongo.js';
+import { config } from './config/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_key_change_in_production';
+const JWT_SECRET = config.jwtSecret;
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = config.port;
 
 app.use(cors());
-app.use(express.json({ limit: '200mb' }));
-app.use(express.urlencoded({ limit: '200mb', extended: true }));
+app.use(express.json({ limit: config.uploadLimit }));
+app.use(express.urlencoded({ limit: config.uploadLimit, extended: true }));
 
 // HTTP Server & Socket.IO Setup
 const server = http.createServer(app);
@@ -114,7 +115,7 @@ io.on('connection', (socket) => {
           userInfo.isGuest = false;
           updated = true;
         }
-      } catch (err) {
+      } catch {
         // Fallback to clientUser if token verify fails
       }
     }

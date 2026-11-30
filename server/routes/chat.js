@@ -8,9 +8,10 @@ import { translateText } from '../services/translationService.js';
 import { getUserMemories, saveMemory, deleteMemory, clearUserMemories } from '../services/memoryService.js';
 import { getMongoStatus } from '../db/mongo.js';
 import { analyticsService } from '../services/analyticsService.js';
+import { config } from '../config/index.js';
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_key_change_in_production';
+const JWT_SECRET = config.jwtSecret;
 
 // POST /api/chat/translate - Phase 14 On-The-Fly Translation Endpoint
 router.post('/translate', async (req, res) => {

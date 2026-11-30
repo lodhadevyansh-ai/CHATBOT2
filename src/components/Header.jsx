@@ -50,7 +50,6 @@ export function Header({
   themeChoice,
   onSelectTheme,
   onOpenAuth,
-  onLogout,
   onOpenDeleteAccount,
   isSidebarOpen,
   onToggleSidebar,

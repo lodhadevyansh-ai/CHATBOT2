@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import './DeleteAccountModal.css';
 import { TrashIcon } from './Icons';
 
@@ -19,9 +19,12 @@ export function DeleteAccountModal({
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   // Normalize list of available accounts
-  const accountList = (savedAccounts && savedAccounts.length > 0)
-    ? savedAccounts
-    : (user ? [{ user, token }] : []);
+  const accountList = useMemo(
+    () => (savedAccounts && savedAccounts.length > 0)
+      ? savedAccounts
+      : (user ? [{ user, token }] : []),
+    [savedAccounts, user, token]
+  );
 
   useEffect(() => {
     if (isOpen) {
@@ -41,7 +44,7 @@ export function DeleteAccountModal({
         setSelectedIndex(0);
       }
     }
-  }, [isOpen, targetAccount, savedAccounts]);
+  }, [isOpen, targetAccount, accountList]);
 
   if (!isOpen || accountList.length === 0) return null;
 
