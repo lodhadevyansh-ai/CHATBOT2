@@ -1,320 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
 import OpenAI from 'openai';
 import { executeToolIfMatched } from './toolsService.js';
-import { parseAttachment, getSmartOfflineDocumentResponse } from './fileParserService.js';
+import { parseAttachment } from './fileParserService.js';
 import { extractMemoriesFromPrompt, getUserMemories, formatMemoriesForContext } from './memoryService.js';
 import { getLanguageSystemInstruction, translateText } from './translationService.js';
-
-/**
- * Intelligent local AI synthesis engine when no online API key is configured or network is unreachable.
- * Includes MongoDB Memory query engine to recall user facts!
- */
-async function getSmartOfflineResponse(prompt, userMemories = []) {
-  const lower = (prompt || '').toLowerCase().trim();
-
-  // 1. Memory Queries: Check if user is asking about remembered facts (Matches Image Example!)
-  if (Array.isArray(userMemories) && userMemories.length > 0) {
-    const memoryMap = {};
-    userMemories.forEach(m => {
-      if (m.key) memoryMap[m.key.toLowerCase()] = m.value;
-    });
-
-    // Exact or direct Name query (e.g. "What's my name?", "What is my name?", "Who am I?")
-    if (lower === "what's my name?" || lower === "what is my name?" || lower.includes("what's my name") || lower.includes("what is my name") || lower === "who am i") {
-      if (memoryMap['name']) {
-        return memoryMap['name'];
-      }
-    }
-
-    // Location query
-    if (lower.includes("where do i live") || lower.includes("what is my location") || lower.includes("where am i from")) {
-      if (memoryMap['location']) {
-        return `Based on my memory stored in MongoDB, you live in **${memoryMap['location']}**.`;
-      }
-    }
-
-    // "What do you remember about me?" / "What is in AI memory?"
-    if (lower.includes("what do you remember") || lower.includes("what is in your memory") || lower.includes("show my memory") || lower.includes("my memory")) {
-      const rows = userMemories.map(m => `| **${m.key}** | ${m.value} | *${m.category || 'fact'}* |`).join('\n');
-      return `### 🧠 Stored AI Memories (MongoDB Database)
-
-I currently remember the following details about you:
-
-| Memory Key | Stored Value | Category |
-| :--- | :--- | :--- |
-${rows}
-
-*You can edit or clear these facts anytime in the AI Memory modal!*`;
-    }
-
-    // Dynamic "What is my <key>?" or "What's my favorite <key>?"
-    const matchProp = lower.match(/what(?:'s|\s+is)\s+my\s+([a-z0-9_\s]+?)\??$/i);
-    if (matchProp && matchProp[1]) {
-      const prop = matchProp[1].trim().replace(/\s+/g, '_');
-      if (memoryMap[prop]) {
-        return memoryMap[prop];
-      }
-      if (memoryMap[`favorite_${prop}`]) {
-        return memoryMap[`favorite_${prop}`];
-      }
-    }
-  } else if (lower.includes("what's my name") || lower.includes("what is my name")) {
-    return "I don't have your name in my MongoDB memory yet! Tell me your name (e.g., *'My name is Devyansh'*), and I will remember it.";
-  }
-
-  // 2. Try tools & verbal math matching
-  const toolResult = await executeToolIfMatched(prompt);
-  if (toolResult) return toolResult;
-
-  if (toolResult) return toolResult;
-
-  // 3. Prompt Library & Domain-Specific Intelligences (Offline Fallback Engine)
-
-  // A. DSA / Data Structures & Algorithms
-  if (lower.includes('dsa') || lower.includes('data structure') || lower.includes('algorithm')) {
-    return `### 💡 Data Structures & Algorithms (DSA) Guide
-
-**Data Structures & Algorithms** form the backbone of computer science and software development.
-
----
-
-### 1. Key Data Structures:
-- **Arrays & Vectors**: Contiguous memory slots with $\\mathcal{O}(1)$ random access index lookup.
-- **Linked Lists**: Dynamic nodes linked via pointers, enabling fast insertions/deletions.
-- **Trees & Graphs**: Non-linear hierarchical structures used for routing, DOM, and search trees.
-- **Hash Maps**: Key-value pairs providing average $\\mathcal{O}(1)$ insertion, deletion, and search.
-
-### 2. Essential Algorithm Paradigms:
-1. **Divide and Conquer**: Break problems into sub-problems (e.g. *Merge Sort*, *Quick Sort*).
-2. **Two Pointers & Sliding Window**: Optimize array searches from $\\mathcal{O}(n^2)$ down to $\\mathcal{O}(n)$.
-3. **Dynamic Programming (DP)**: Store solutions to overlapping sub-problems to avoid redundant calculations.
-
-\`\`\`javascript
-// Example: Two Sum using Hash Map - O(n) Time
-function twoSum(nums, target) {
-  const map = new Map();
-  for (let i = 0; i < nums.length; i++) {
-    const diff = target - nums[i];
-    if (map.has(diff)) return [map.get(diff), i];
-    map.set(nums[i], i);
-  }
-  return [];
-}
-\`\`\``;
-  }
-
-  // B. Resume / CV Generator
-  if (lower.includes('resume') || lower.includes('cv') || lower.includes('bio')) {
-    const userName = (userMemories.find(m => m.key === 'name')?.value) || 'SOFTWARE ENGINEER';
-    return `### 📄 Professional Resume Template
-
-# **${userName.toUpperCase()}**
-*Full Stack Software Engineer | Web Development & Systems Specialist*
-
----
-
-### 💼 PROFESSIONAL SUMMARY
-Results-driven Software Engineer with expertise in building high-performance web applications, scalable backend REST & GraphQL APIs, and modern frontend interfaces using React and Node.js.
-
-### 🛠️ CORE SKILLS
-- **Languages**: JavaScript (ES6+), TypeScript, C++, Python, SQL
-- **Frontend**: React, Next.js, HTML5, CSS3, TailwindCSS
-- **Backend & DB**: Node.js, Express, MongoDB, PostgreSQL, REST APIs
-- **Tools**: Git, Docker, Vite, Webpack, Postman
-
-### 🚀 RECENT PROJECTS
-- **Real-Time AI Chatbot Platform**: Built multi-model AI synthesis engine with MongoDB memory & instant socket communication.
-- **High-Throughput API Gateway**: Architected microservices with JWT authentication & rate limiting.
-
-### 🎓 EDUCATION
-- **Bachelor of Science in Computer Science & Engineering**`;
-  }
-
-  // C. Email Writing Assistant
-  if (lower.includes('email') || lower.includes('mail') || lower.includes('letter')) {
-    return `### ✉️ Professional Email Draft
-
-**Subject**: Follow-up Regarding ${prompt.replace(/(write|email|mail|letter|to|about)\s*/gi, '').trim() || 'Our Recent Discussion'}
-
----
-
-Dear **[Recipient Name]**,
-
-I hope this email finds you well. 
-
-I am writing to follow up on our previous conversation regarding **${prompt || 'the upcoming project'}**. I wanted to share a quick update and outline our next steps to ensure everything moves forward smoothly.
-
-Key details to highlight:
-1. **Status Update**: Progress is on schedule, and core deliverables are progressing well.
-2. **Next Steps**: We will complete the review by the end of this week.
-
-Please let me know if you have any questions or require additional details. I look forward to your feedback.
-
-Best regards,
-
-**[Your Name]**  
-*Software Engineering Team*`;
-  }
-
-  // D. SQL Query Assistant
-  if (lower.includes('sql') || lower.includes('database') || lower.includes('postgres') || lower.includes('mysql')) {
-    return `### 🗄️ SQL Query & Database Guide
-
-Here is an optimized, production-ready SQL query pattern:
-
-\`\`\`sql
--- Retrieve Top Active Users & Their Total Order Amounts
-SELECT 
-    u.user_id,
-    u.username,
-    u.email,
-    COUNT(o.order_id) AS total_orders,
-    SUM(o.total_amount) AS grand_total
-FROM users u
-INNER JOIN orders o ON u.user_id = o.user_id
-WHERE o.status = 'COMPLETED'
-  AND o.created_at >= NOW() - INTERVAL '30 days'
-GROUP BY u.user_id, u.username, u.email
-HAVING COUNT(o.order_id) > 2
-ORDER BY grand_total DESC
-LIMIT 10;
-\`\`\`
-
-### 📊 Query Optimization Highlights:
-1. **Indexes**: Ensure \`user_id\`, \`status\`, and \`created_at\` are indexed on the \`orders\` table.
-2. **JOIN Type**: Use \`INNER JOIN\` for matching records to avoid unnecessary null scans.
-3. **Filtering**: Aggregate filtering with \`HAVING\` keeps execution efficient after \`GROUP BY\`.`;
-  }
-
-  // E. React Code / Frontend Component
-  if (lower.includes('react') || lower.includes('jsx') || lower.includes('useState') || lower.includes('useEffect')) {
-    return `### ⚛️ Modern React Functional Component
-
-Here is a clean React component utilizing \`useState\` and \`useEffect\`:
-
-\`\`\`jsx
-import React, { useState, useEffect } from 'react';
-
-export default function InteractiveCard({ title = 'AI Workspace', initialCount = 0 }) {
-  const [count, setCount] = useState(initialCount);
-  const [status, setStatus] = useState('Idle');
-
-  useEffect(() => {
-    setStatus('Ready');
-    console.log('Component mounted successfully');
-  }, []);
-
-  return (
-    <div className="p-6 rounded-xl bg-slate-900 text-white shadow-lg border border-slate-800">
-      <h2 className="text-xl font-bold mb-2">{title}</h2>
-      <p className="text-sm text-slate-400 mb-4">Status: <span className="text-emerald-400">{status}</span></p>
-      
-      <div className="flex items-center gap-4">
-        <button 
-          onClick={() => setCount(prev => prev + 1)}
-          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-white font-medium transition"
-        >
-          Increment: {count}
-        </button>
-        
-        <button 
-          onClick={() => setCount(0)}
-          className="px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 transition"
-        >
-          Reset
-        </button>
-      </div>
-    </div>
-  );
-}
-\`\`\``;
-  }
-
-  // F. C++ / Debugging Assistance
-  if (lower.includes('c++') || lower.includes('cpp') || lower.includes('debug') || lower.includes('pointer')) {
-    return `### 🛠️ C++ Debugging & Code Analysis
-
-Here is a clean C++ example demonstrating dynamic memory management and pointer safety:
-
-\`\`\`cpp
-#include <iostream>
-#include <vector>
-#include <memory>
-
-class SafeTracker {
-public:
-    SafeTracker(const std::string& name) : name_(name) {
-        std::cout << "[Allocated] Tracker: " << name_ << std::endl;
-    }
-    ~SafeTracker() {
-        std::cout << "[Deallocated] Tracker: " << name_ << std::endl;
-    }
-    void process() const {
-        std::cout << "Processing tasks for " << name_ << std::endl;
-    }
-private:
-    std::string name_;
-};
-
-int main() {
-    // Use std::unique_ptr to eliminate memory leaks & dangling pointers
-    auto tracker = std::make_unique<SafeTracker>("CoreEngine");
-    tracker->process();
-
-    return 0; // Memory automatically freed on scope exit!
-}
-\`\`\`
-
-### ⚡ Debugging Checklist:
-- **Memory Leaks**: Replace raw pointers (\`new\`/\`delete\`) with smart pointers (\`std::unique_ptr\`, \`std::shared_ptr\`).
-- **Segmentation Fault**: Verify pointers are non-null (\`ptr != nullptr\`) before dereferencing.
-- **Out of Bounds**: Use \`vec.at(i)\` instead of \`vec[i]\` during debugging for bounds checking.`;
-  }
-
-  // G. Algorithms / LeetCode
-  if (lower.includes('two sum') || lower.includes('2 sum')) {
-    return `### 💡 LeetCode Problem: Two Sum
-
-**Problem Statement**:
-Given an array of integers \`nums\` and an integer \`target\`, return indices of the two numbers such that they add up to \`target\`.
-
-### 🚀 Optimal Approach: Hash Map (O(n) Time Complexity)
-Using a Hash Map allows us to check if the complement (\`target - nums[i]\`) exists in $\\mathcal{O}(1)$ time.
-
-\`\`\`javascript
-function twoSum(nums, target) {
-  const map = new Map();
-  for (let i = 0; i < nums.length; i++) {
-    const complement = target - nums[i];
-    if (map.has(complement)) {
-      return [map.get(complement), i];
-    }
-    map.set(nums[i], i);
-  }
-  return [];
-}
-\`\`\``;
-  }
-
-  // General Questions / Reasoning Synthesis for any prompt
-  console.warn(`[AI Fallback Triggered] ⚠️ Gemini/LLM API call failed or unavailable. Using generalized response engine for prompt: "${prompt}"`);
-  return `### 🤖 AI Comprehensive Response
-
-**Query**: "${prompt}"
-
----
-
-### Executive Overview & Analysis
-Your request covers essential concepts requiring structured reasoning and targeted implementation.
-
-### Key Highlights & Recommendations:
-1. **Core Concept**: Focus on modular design, clear separation of concerns, and robust error handling.
-2. **Best Practices**: Implement scalable patterns and maintain clear data structures.
-3. **Execution Steps**: Break down complex tasks into atomic, testable functions.
-
----
-*Tip: Connect your live \`GEMINI_API_KEY\` in your \`.env\` file for real-time AI generation across all models!*`;
-}
+import { config } from '../config/index.js';
 
 /**
  * Utility helper for fetching with strict timeout control to eliminate long response delays
@@ -330,8 +20,8 @@ function fetchWithTimeout(url, options, timeoutMs = 6000) {
  * Call OpenAI API (ChatGPT) with injected AI Memory context & optional real-time search context
  */
 async function callOpenAI(prompt, history, docTexts, imageParts, memoryContext = '', searchContext = '') {
-  const apiKey = process.env.OPENAI_API_KEY;
-  const isKeyPresent = !!apiKey && apiKey.trim() !== '' && !apiKey.includes('your_openai_api_key_here');
+  const apiKey = config.ai.openaiApiKey;
+  const isKeyPresent = !!apiKey;
 
   if (!isKeyPresent) {
     console.warn('[AI] OPENAI_API_KEY is not configured or missing.');
@@ -404,7 +94,7 @@ async function callOpenAI(prompt, history, docTexts, imageParts, memoryContext =
  * Call OpenRouter / Copilot API with injected AI Memory context
  */
 async function callOpenRouter(prompt, history, docTexts, memoryContext = '') {
-  const apiKey = process.env.OPENROUTER_API_KEY || process.env.COPILOT_API_KEY;
+  const apiKey = config.ai.openrouterApiKey;
   if (!apiKey) return null;
 
   let systemPrompt = 'You are an expert AI coding and analysis assistant.';
@@ -460,8 +150,8 @@ async function callOpenRouter(prompt, history, docTexts, memoryContext = '') {
  * with automatic fallback to supported production Groq models (llama-3.3-70b-versatile, llama-3.1-8b-instant).
  */
 async function callGroq(prompt, history, docTexts, imageParts, memoryContext = '', searchContext = '') {
-  const apiKey = process.env.GROQ_API_KEY;
-  const isKeyPresent = !!apiKey && apiKey.trim() !== '' && !apiKey.includes('your_groq_api_key_here');
+  const apiKey = config.ai.groqApiKey;
+  const isKeyPresent = !!apiKey;
 
   if (!isKeyPresent) {
     console.warn('[AI GROQ] GROQ_API_KEY is not configured or missing.');
@@ -992,8 +682,8 @@ export async function fetchWebSearchResults(query) {
  * Call Google Gemini API with injected AI Memory context & Google Search Grounding support
  */
 async function callGemini(prompt, history, docTexts, imageParts, memoryContext = '', enableGrounding = false, searchContext = '') {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  const isKeyPresent = !!apiKey && apiKey.trim() !== '' && !apiKey.includes('your_gemini_api_key_here') && !apiKey.includes('your_actual_key_here');
+  const apiKey = config.ai.geminiApiKey;
+  const isKeyPresent = !!apiKey;
 
   console.log(`[AI GEMINI] callGemini invoked: grounding=${enableGrounding}, customSearch=${!!searchContext}`);
   console.log(`[AI GEMINI] GEMINI_API_KEY present: ${isKeyPresent}, length: ${isKeyPresent ? apiKey.length : 0}`);
@@ -1216,7 +906,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
             console.log(`[AI] Gemini Web Search Synthesis -> SUCCESS`);
           } else {
             console.warn(`[AI] Gemini Web Search Synthesis -> FAILURE / Quota Exceeded`);
-            if (process.env.OPENAI_API_KEY) {
+            if (config.ai.openaiApiKey) {
               console.log(`[AI] Real-time fallback to OpenAI synthesis...`);
               aiResult = await callOpenAI(prompt, history, docTexts, imageParts, memoryContext, formattedContext);
               if (aiResult) {
@@ -1224,7 +914,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
                 console.log(`[AI] OpenAI Web Search Synthesis -> SUCCESS`);
               }
             }
-            if (!aiResult && process.env.GROQ_API_KEY) {
+            if (!aiResult && config.ai.groqApiKey) {
               console.log(`[AI] Real-time fallback to Groq synthesis...`);
               aiResult = await callGroq(prompt, history, docTexts, imageParts, memoryContext, formattedContext);
               if (aiResult) {
@@ -1263,7 +953,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
       // Intelligent Provider Fallback Chain for Non-Real-Time Queries:
       // Gemini (Primary) → OpenAI (Secondary) → Groq (Tertiary)
       if (!aiResult) {
-        if (modelProvider !== 'openai' && process.env.OPENAI_API_KEY) {
+        if (modelProvider !== 'openai' && config.ai.openaiApiKey) {
           console.log(`[AI Fallback Chain] Secondary Fallback -> OpenAI`);
           aiResult = await callOpenAI(prompt, history, docTexts, imageParts, memoryContext);
           if (aiResult) {
@@ -1271,7 +961,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
           }
         }
 
-        if (!aiResult && modelProvider !== 'groq' && process.env.GROQ_API_KEY) {
+        if (!aiResult && modelProvider !== 'groq' && config.ai.groqApiKey) {
           console.log(`[AI Fallback Chain] Tertiary Fallback -> Groq`);
           aiResult = await callGroq(prompt, history, docTexts, imageParts, memoryContext);
           if (aiResult) {
@@ -1279,7 +969,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
           }
         }
 
-        if (!aiResult && (process.env.OPENROUTER_API_KEY || process.env.COPILOT_API_KEY)) {
+        if (!aiResult && config.ai.openrouterApiKey) {
           console.log(`[AI Fallback Chain] Auxiliary Fallback -> OpenRouter`);
           aiResult = await callOpenRouter(prompt, history, docTexts, memoryContext);
           if (aiResult) {

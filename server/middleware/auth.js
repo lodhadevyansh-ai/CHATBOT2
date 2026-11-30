@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
+import { config } from '../config/index.js';
 
-export const JWT_SECRET = process.env.JWT_SECRET || 'chatbot_secret_key_2026_super_secure';
+export const JWT_SECRET = config.jwtSecret;
 
 export function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];

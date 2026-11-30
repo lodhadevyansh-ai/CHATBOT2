@@ -1,10 +1,11 @@
 import mongoose from 'mongoose';
+import { config } from '../config/index.js';
 
 let isConnected = false;
 let mongoStatusMessage = 'Connecting to MongoDB...';
 
 export async function connectDB() {
-  const mongoUri = process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/chatbot';
+  const mongoUri = config.mongoUri;
 
   try {
     mongoose.set('strictQuery', false);
@@ -43,6 +44,6 @@ export function getMongoStatus() {
     connected: isMongoConnected(),
     statusMessage: mongoStatusMessage,
     readyState: mongoose.connection.readyState,
-    uri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/chatbot'
+    uri: config.mongoUri
   };
 }

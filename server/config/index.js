@@ -1,0 +1,199 @@
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+if (process.env.NODE_ENV !== 'test') {
+  dotenv.config();
+}
+
+const VALID_NODE_ENVS = new Set(['development', 'test', 'production']);
+
+const KNOWN_PLACEHOLDER_SECRETS = new Set([
+  'your_jwt_secret_key_here',
+  'fallback_secret_key_change_in_production',
+  'chatbot_secret_key_2026_super_secure',
+  'changeme',
+  'secret',
+  'default'
+]);
+
+const KNOWN_PLACEHOLDER_API_KEYS = [
+  'your_gemini_api_key_here',
+  'your_actual_key_here',
+  'your_openai_api_key_here',
+  'your_openrouter_api_key_here',
+  'your_groq_api_key_here'
+];
+
+export const MIN_PRODUCTION_JWT_SECRET_LENGTH = 32;
+
+export class ConfigError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+function normalizeOptionalKey(rawValue) {
+  if (!rawValue || typeof rawValue !== 'string') return '';
+  const trimmed = rawValue.trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (KNOWN_PLACEHOLDER_API_KEYS.some((placeholder) => lower.includes(placeholder))) {
+    return '';
+  }
+  return trimmed;
+}
+
+function parsePositiveInt(rawValue, fallback, name) {
+  if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
+    return fallback;
+  }
+  const parsed = Number.parseInt(String(rawValue).trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new ConfigError(`Invalid configuration: ${name} must be a positive integer.`);
+  }
+  return parsed;
+}
+
+function parsePort(rawValue, fallback = 5000) {
+  const port = parsePositiveInt(rawValue, fallback, 'PORT');
+  if (port < 1 || port > 65535) {
+    throw new ConfigError('Invalid configuration: PORT must be between 1 and 65535.');
+  }
+  return port;
+}
+
+function parseCorsOrigins(rawOrigins, frontendUrl) {
+  if (!rawOrigins || !String(rawOrigins).trim()) {
+    return [frontendUrl];
+  }
+  return String(rawOrigins)
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+}
+
+function resolveJwtSecret(env, nodeEnv) {
+  const rawSecret = typeof env.JWT_SECRET === 'string' ? env.JWT_SECRET.trim() : '';
+
+  if (nodeEnv === 'production') {
+    if (!rawSecret) {
+      throw new ConfigError(
+        'Missing required configuration: JWT_SECRET must be set in production. ' +
+        'Generate one with: node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"'
+      );
+    }
+    if (KNOWN_PLACEHOLDER_SECRETS.has(rawSecret.toLowerCase())) {
+      throw new ConfigError(
+        'Insecure configuration: JWT_SECRET cannot use a placeholder or default value in production.'
+      );
+    }
+    if (rawSecret.length < MIN_PRODUCTION_JWT_SECRET_LENGTH) {
+      throw new ConfigError(
+        `Insecure configuration: JWT_SECRET must be at least ${MIN_PRODUCTION_JWT_SECRET_LENGTH} characters in production.`
+      );
+    }
+    return rawSecret;
+  }
+
+  if (nodeEnv === 'test') {
+    const testSecret = rawSecret || (typeof env.TEST_JWT_SECRET === 'string' ? env.TEST_JWT_SECRET.trim() : '');
+    if (!testSecret) {
+      throw new ConfigError(
+        'Missing test configuration: set JWT_SECRET or TEST_JWT_SECRET in the test environment.'
+      );
+    }
+    return testSecret;
+  }
+
+  // Development mode: require JWT_SECRET (no hardcoded fallback); warn if weak without printing the value.
+  if (!rawSecret) {
+    throw new ConfigError(
+      'Missing required configuration: JWT_SECRET must be set in .env for development. ' +
+      'See .env.example for generation instructions.'
+    );
+  }
+  if (
+    KNOWN_PLACEHOLDER_SECRETS.has(rawSecret.toLowerCase()) ||
+    rawSecret.length < MIN_PRODUCTION_JWT_SECRET_LENGTH
+  ) {
+    console.warn(
+      `[Config Warning] JWT_SECRET is shorter than ${MIN_PRODUCTION_JWT_SECRET_LENGTH} characters or uses a placeholder. ` +
+      'This is rejected in production. Generate a 32-byte random secret before deploying.'
+    );
+  }
+  return rawSecret;
+}
+
+/**
+ * Validate and construct a frozen configuration object from an env map.
+ * Exported separately so automated tests can verify validation rules without mutating process.env.
+ */
+export function loadConfig(env = process.env) {
+  const rawNodeEnv = (env.NODE_ENV || 'development').trim().toLowerCase();
+  const nodeEnv = VALID_NODE_ENVS.has(rawNodeEnv) ? rawNodeEnv : 'development';
+
+  const port = parsePort(env.PORT, 5000);
+  const jwtSecret = resolveJwtSecret(env, nodeEnv);
+
+  const mongoUri = (env.MONGODB_URI || env.MONGO_URI || '').trim() || 'mongodb://127.0.0.1:27017/chatbot';
+  const frontendUrl = (env.FRONTEND_URL || 'http://localhost:5173').trim();
+  const corsOrigins = parseCorsOrigins(env.CORS_ORIGINS, frontendUrl);
+
+  const dataDir = env.DATA_DIR && String(env.DATA_DIR).trim()
+    ? path.resolve(String(env.DATA_DIR).trim())
+    : path.join(__dirname, '..', 'data');
+
+  const uploadLimit = (env.UPLOAD_LIMIT || '200mb').trim();
+
+  const rateLimit = Object.freeze({
+    windowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, 15 * 60 * 1000, 'RATE_LIMIT_WINDOW_MS'),
+    max: parsePositiveInt(env.RATE_LIMIT_MAX, 100, 'RATE_LIMIT_MAX')
+  });
+
+  const ai = Object.freeze({
+    geminiApiKey: normalizeOptionalKey(env.GEMINI_API_KEY || env.GOOGLE_API_KEY),
+    openaiApiKey: normalizeOptionalKey(env.OPENAI_API_KEY),
+    groqApiKey: normalizeOptionalKey(env.GROQ_API_KEY),
+    openrouterApiKey: normalizeOptionalKey(env.OPENROUTER_API_KEY || env.COPILOT_API_KEY),
+    models: Object.freeze({
+      gemini: Object.freeze([
+        'gemini-3.6-flash',
+        'gemini-3.5-flash',
+        'gemini-flash-latest',
+        'gemini-pro-latest'
+      ]),
+      openai: 'gpt-4o-mini',
+      groq: Object.freeze([
+        'openai/gpt-oss-120b',
+        'llama-3.3-70b-versatile',
+        'llama-3.1-8b-instant'
+      ]),
+      openrouter: 'meta-llama/llama-3.3-70b-instruct:free'
+    })
+  });
+
+  return Object.freeze({
+    nodeEnv,
+    isProduction: nodeEnv === 'production',
+    isTest: nodeEnv === 'test',
+    isDevelopment: nodeEnv === 'development',
+    port,
+    jwtSecret,
+    jwtExpiresIn: (env.JWT_EXPIRES_IN || '7d').trim(),
+    mongoUri,
+    frontendUrl,
+    corsOrigins: Object.freeze(corsOrigins),
+    dataDir,
+    uploadLimit,
+    rateLimit,
+    ai
+  });
+}
+
+export const config = loadConfig(process.env);
+export default config;
