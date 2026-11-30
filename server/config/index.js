@@ -148,11 +148,23 @@ export function loadConfig(env = process.env) {
     ? path.resolve(String(env.DATA_DIR).trim())
     : path.join(__dirname, '..', 'data');
 
-  const uploadLimit = (env.UPLOAD_LIMIT || '200mb').trim();
+  const jsonBodyLimit = (env.JSON_BODY_LIMIT || '1mb').trim();
+  const uploadLimit = (env.UPLOAD_LIMIT || '20mb').trim();
+
+  const adminEmails = (env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
 
   const rateLimit = Object.freeze({
     windowMs: parsePositiveInt(env.RATE_LIMIT_WINDOW_MS, 15 * 60 * 1000, 'RATE_LIMIT_WINDOW_MS'),
     max: parsePositiveInt(env.RATE_LIMIT_MAX, 100, 'RATE_LIMIT_MAX')
+  });
+
+  const security = Object.freeze({
+    passwordMinLength: 8,
+    passwordResetTtlMs: 15 * 60 * 1000,
+    passwordResetMaxAttempts: 5
   });
 
   const ai = Object.freeze({
@@ -188,9 +200,12 @@ export function loadConfig(env = process.env) {
     mongoUri,
     frontendUrl,
     corsOrigins: Object.freeze(corsOrigins),
+    adminEmails: Object.freeze(adminEmails),
     dataDir,
+    jsonBodyLimit,
     uploadLimit,
     rateLimit,
+    security,
     ai
   });
 }

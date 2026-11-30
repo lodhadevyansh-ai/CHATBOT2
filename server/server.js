@@ -11,6 +11,9 @@ import chatRoutes from './routes/chat.js';
 import analyticsRoutes from './routes/analytics.js';
 import { connectDB } from './db/mongo.js';
 import { config } from './config/index.js';
+import { securityHeaders } from './middleware/securityHeaders.js';
+import { apiLimiter } from './middleware/rateLimit.js';
+import { errorHandler } from './middleware/errorHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,9 +23,24 @@ const JWT_SECRET = config.jwtSecret;
 const app = express();
 const PORT = config.port;
 
-app.use(cors());
-app.use(express.json({ limit: config.uploadLimit }));
-app.use(express.urlencoded({ limit: config.uploadLimit, extended: true }));
+app.disable('x-powered-by');
+app.use(securityHeaders);
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Allow same-origin / server-to-server requests with no Origin header, or explicitly configured origins
+      if (!origin || config.corsOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      const corsErr = new Error('Origin not allowed by CORS');
+      corsErr.code = 'CORS_NOT_ALLOWED';
+      return callback(corsErr);
+    },
+    credentials: true
+  })
+);
+app.use(express.json({ limit: config.jsonBodyLimit }));
+app.use(express.urlencoded({ limit: config.jsonBodyLimit, extended: true }));
 
 // HTTP Server & Socket.IO Setup
 const server = http.createServer(app);
@@ -186,6 +204,7 @@ io.on('connection', (socket) => {
 app.set('io', io);
 
 // Routes
+app.use('/api', apiLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/analytics', analyticsRoutes);
@@ -214,15 +233,8 @@ app.get('/{*splat}', (req, res, next) => {
   });
 });
 
-// Express error handling middleware to prevent process crash
-// eslint-disable-next-line no-unused-vars
-app.use((err, req, res, next) => {
-  console.error('Server error handler:', err.message);
-  if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
-    return res.status(400).json({ error: 'Invalid JSON request payload.' });
-  }
-  res.status(err.status || 500).json({ error: err.message || 'Internal server error.' });
-});
+// Centralized error handling middleware (never leaks internal details on 500)
+app.use(errorHandler);
 
 // Connect to MongoDB Database
 connectDB();

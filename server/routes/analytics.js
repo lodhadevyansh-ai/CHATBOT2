@@ -1,28 +1,40 @@
 import express from 'express';
 import { analyticsService } from '../services/analyticsService.js';
+import { requireAuth } from '../middleware/requireAuth.js';
+import { requireAdmin } from '../middleware/requireAdmin.js';
+import { validateQuery } from '../middleware/validate.js';
 
 const router = express.Router();
 
-// GET /api/analytics/overview - Fetch complete real-time dashboard data
-router.get('/overview', (req, res) => {
-  try {
-    const io = req.app.get('io');
-    let socketCount = 0;
-    if (io && io.sockets && io.sockets.sockets) {
-      socketCount = io.sockets.sockets.size || 0;
-    }
+// All analytics endpoints require an authenticated administrator
+router.use(requireAuth, requireAdmin);
 
-    const data = analyticsService.getDashboardData(req.query.timeRange || 'all', socketCount);
-    res.json({
-      success: true,
-      timestamp: new Date().toISOString(),
-      data
-    });
-  } catch (err) {
-    console.error('Error fetching analytics overview:', err);
-    res.status(500).json({ error: 'Failed to retrieve analytics dashboard data.' });
+// GET /api/analytics/overview - Fetch complete real-time dashboard data
+router.get(
+  '/overview',
+  validateQuery({
+    timeRange: { type: 'string', enum: ['today', '7days', '30days', 'all'] }
+  }),
+  (req, res) => {
+    try {
+      const io = req.app.get('io');
+      let socketCount = 0;
+      if (io && io.sockets && io.sockets.sockets) {
+        socketCount = io.sockets.sockets.size || 0;
+      }
+
+      const data = analyticsService.getDashboardData(req.query.timeRange || 'all', socketCount);
+      res.json({
+        success: true,
+        timestamp: new Date().toISOString(),
+        data
+      });
+    } catch (err) {
+      console.error('Error fetching analytics overview:', err);
+      res.status(500).json({ error: 'Failed to retrieve analytics dashboard data.' });
+    }
   }
-});
+);
 
 // POST /api/analytics/reset - Reset analytics statistics (Admin action)
 router.post('/reset', (req, res) => {

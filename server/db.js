@@ -75,28 +75,60 @@ export const db = {
     const data = readDb();
     return Array.isArray(data.users) ? data.users : [];
   },
-  setResetToken: (userId, token, expiresAt) => {
+  setResetToken: (userId, tokenHash, expiresAt) => {
     const data = readDb();
     const user = data.users.find(u => u && u.id === userId);
     if (!user) return false;
-    user.resetToken = token;
+    delete user.resetToken;
+    user.resetTokenHash = tokenHash;
     user.resetTokenExpiresAt = expiresAt;
+    user.resetTokenAttempts = 0;
     writeDb(data);
     return true;
   },
-  findUserByResetToken: (token) => {
-    if (!token) return null;
+  incrementResetAttempts: (userId) => {
+    const data = readDb();
+    const user = data.users.find(u => u && u.id === userId);
+    if (!user) return 0;
+    user.resetTokenAttempts = (Number.isInteger(user.resetTokenAttempts) ? user.resetTokenAttempts : 0) + 1;
+    writeDb(data);
+    return user.resetTokenAttempts;
+  },
+  clearResetToken: (userId) => {
+    const data = readDb();
+    const user = data.users.find(u => u && u.id === userId);
+    if (!user) return false;
+    delete user.resetToken;
+    delete user.resetTokenHash;
+    delete user.resetTokenExpiresAt;
+    delete user.resetTokenAttempts;
+    writeDb(data);
+    return true;
+  },
+  findUserByResetToken: (tokenHash) => {
+    if (!tokenHash) return null;
     const data = readDb();
     const now = new Date().toISOString();
-    return data.users.find(u => u && u.resetToken === token && u.resetTokenExpiresAt && u.resetTokenExpiresAt > now);
+    return data.users.find(u => u && u.resetTokenHash === tokenHash && u.resetTokenExpiresAt && u.resetTokenExpiresAt > now);
   },
   updateUserPassword: (userId, newPasswordHash) => {
     const data = readDb();
     const user = data.users.find(u => u && u.id === userId);
     if (!user) return false;
     user.passwordHash = newPasswordHash;
+    user.tokenVersion = (Number.isInteger(user.tokenVersion) ? user.tokenVersion : 0) + 1;
     delete user.resetToken;
+    delete user.resetTokenHash;
     delete user.resetTokenExpiresAt;
+    delete user.resetTokenAttempts;
+    writeDb(data);
+    return true;
+  },
+  incrementTokenVersion: (userId) => {
+    const data = readDb();
+    const user = data.users.find(u => u && u.id === userId);
+    if (!user) return false;
+    user.tokenVersion = (Number.isInteger(user.tokenVersion) ? user.tokenVersion : 0) + 1;
     writeDb(data);
     return true;
   },
