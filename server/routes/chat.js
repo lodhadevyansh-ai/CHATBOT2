@@ -11,6 +11,7 @@ import { translateText } from '../services/translationService.js';
 import { getUserMemories, saveMemory, deleteMemory, clearUserMemories } from '../services/memoryService.js';
 import { getMongoStatus } from '../db/mongo.js';
 import { analyticsService } from '../services/analyticsService.js';
+import { getUserRoom } from '../socket/index.js';
 
 const router = express.Router();
 
@@ -142,10 +143,11 @@ router.post(
       // Authenticated users get their verified userId; guests pass null so no memory is persisted or shared
       const persistenceUserId = req.isGuest ? null : req.user.id;
       const analyticsUserId = req.isGuest ? req.guestId : req.user.id;
+      const userRoom = !req.isGuest && req.user?.id ? getUserRoom(req.user.id) : null;
       const chosenLang = targetLanguage || language || 'en';
 
-      if (io) {
-        io.emit('bot_typing_start', { model: model || 'auto' });
+      if (io && userRoom) {
+        io.to(userRoom).emit('bot_typing_start', { model: model || 'auto' });
       }
 
       const result = await generateAIResponse(
@@ -172,9 +174,9 @@ router.post(
         language: chosenLang
       });
 
-      if (io) {
-        io.emit('bot_typing_stop');
-        io.emit('instant_message_received', {
+      if (io && userRoom) {
+        io.to(userRoom).emit('bot_typing_stop');
+        io.to(userRoom).emit('instant_message_received', {
           type: 'ai_response',
           response: aiResponse,
           model: model || 'auto',
@@ -189,8 +191,10 @@ router.post(
         totalMemoriesCount: userMemories.length
       });
     } catch (err) {
-      if (io) {
-        io.emit('bot_typing_stop');
+      const userRoom = !req.isGuest && req.user?.id ? getUserRoom(req.user.id) : null;
+      if (io && userRoom) {
+        io.to(userRoom).emit('bot_typing_stop');
+        io.to(userRoom).emit('ai_error', { error: 'Failed to generate AI response.' });
       }
       console.error('Error generating AI response:', err);
       res.status(500).json({ error: 'Failed to generate AI response.' });

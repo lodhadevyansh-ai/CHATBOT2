@@ -1094,6 +1094,14 @@ function App() {
       if (data && data.onlineCount) setOnlineCount(data.onlineCount);
     });
 
+    const unsubDisconnect = socketManager.subscribe('disconnect', () => {
+      setSocketConnected(false);
+    });
+
+    const unsubConnectErr = socketManager.subscribe('connect_error', () => {
+      setSocketConnected(false);
+    });
+
     const unsubUsers = socketManager.subscribe('online_users_update', (data) => {
       setOnlineUsers(data.users || []);
       setOnlineCount(data.count || 1);
@@ -1121,6 +1129,8 @@ function App() {
 
     return () => {
       unsubConn();
+      unsubDisconnect();
+      unsubConnectErr();
       unsubUsers();
       unsubUserTypingStart();
       unsubUserTypingStop();
@@ -1552,7 +1562,7 @@ function App() {
       return [{ user: userData, token: authToken, lastActive: new Date().toISOString() }, ...filtered];
     });
 
-    socketManager.updateAuthToken(authToken, userData);
+    socketManager.updateAuthToken(authToken);
     fetchConversations(authToken);
     fetchMemories();
     setIsAuthModalOpen(false);
@@ -1585,7 +1595,7 @@ function App() {
       });
     });
 
-    socketManager.updateAuthToken(newToken, newUserData);
+    socketManager.updateAuthToken(newToken);
     fetchConversations(newToken);
     fetchMemories();
     setActiveConvId(null);

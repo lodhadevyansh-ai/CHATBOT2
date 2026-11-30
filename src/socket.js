@@ -12,20 +12,18 @@ class SocketManager {
     this.onlineUsers = [];
     this.onlineCount = 0;
     this.pingLatency = 0;
+    this.lastAuthError = null;
   }
 
-  connect(authToken = null, user = null) {
-    const token = authToken || localStorage.getItem('chatbot_token');
+  connect(authToken = null) {
+    const token = authToken ?? localStorage.getItem('chatbot_token') ?? null;
 
     if (this.socket) {
       this.socket.auth = token ? { token } : {};
-      if (this.socket.connected) {
-        this.socket.emit('user:authenticate', { token, user });
-      }
       this.socket.disconnect().connect();
       return this.socket;
     }
-    
+
     this.socket = io(SOCKET_URL, {
       auth: token ? { token } : {},
       reconnection: true,
@@ -36,14 +34,23 @@ class SocketManager {
 
     this.socket.on('connect', () => {
       this.isConnected = true;
+      this.lastAuthError = null;
       this.measurePing();
-      if (token || user) {
-        this.socket.emit('user:authenticate', { token, user });
-      }
     });
 
     this.socket.on('disconnect', () => {
       this.isConnected = false;
+    });
+
+    this.socket.on('connect_error', (err) => {
+      this.isConnected = false;
+      this.lastAuthError = err?.message || 'Socket connection failed.';
+      console.warn('[Socket] Connection/auth error:', this.lastAuthError);
+    });
+
+    this.socket.on('auth:error', (payload) => {
+      this.lastAuthError = payload?.error || 'Socket authentication rejected.';
+      console.warn('[Socket] Auth rejected:', this.lastAuthError);
     });
 
     this.socket.on('online_users_update', (data) => {
@@ -54,15 +61,12 @@ class SocketManager {
     return this.socket;
   }
 
-  updateAuthToken(token, user = null) {
+  updateAuthToken(token) {
     if (this.socket) {
       this.socket.auth = token ? { token } : {};
-      if (this.socket.connected) {
-        this.socket.emit('user:authenticate', { token, user });
-      }
       this.socket.disconnect().connect();
     } else {
-      this.connect(token, user);
+      this.connect(token);
     }
   }
 
@@ -83,12 +87,6 @@ class SocketManager {
   emitTypingStop(conversationId = null) {
     if (this.socket && this.socket.connected) {
       this.socket.emit('typing:stop', { conversationId });
-    }
-  }
-
-  sendInstantMessage(msgPayload) {
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('message:send_instant', msgPayload);
     }
   }
 
