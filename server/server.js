@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import authRoutes from './routes/auth.js';
 import chatRoutes from './routes/chat.js';
 import analyticsRoutes from './routes/analytics.js';
-import { connectDB } from './db/mongo.js';
+import { connectDB, getReadinessStatus } from './db/mongo.js';
 import { config } from './config/index.js';
 import { securityHeaders } from './middleware/securityHeaders.js';
 import { apiLimiter } from './middleware/rateLimit.js';
@@ -52,7 +52,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/analytics', analyticsRoutes);
 
-// Health check endpoint with socket status
+// Liveness endpoint (process is alive)
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
@@ -60,6 +60,16 @@ app.get('/api/health', (req, res) => {
     realtime: {
       socketConnectedCount: connectedUsers.size
     }
+  });
+});
+
+// Readiness endpoint (reports whether MongoDB is ready to serve DB-dependent requests)
+app.get('/api/ready', (req, res) => {
+  const readiness = getReadinessStatus();
+  res.status(readiness.ready ? 200 : 503).json({
+    status: readiness.status,
+    time: new Date().toISOString(),
+    database: readiness.database
   });
 });
 
@@ -79,9 +89,7 @@ app.get('/{*splat}', (req, res, next) => {
 // Centralized error handling middleware (never leaks internal details on 500)
 app.use(errorHandler);
 
-// Connect to MongoDB Database
-connectDB();
-
+// Connect to MongoDB according to startup policy, then start HTTP server
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
     console.error(`❌ Port ${PORT} is already in use. Please close the process using port ${PORT} or restart your terminal.`);
@@ -90,7 +98,17 @@ server.on('error', (err) => {
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`🚀 Authentication & Real-Time Socket.io Server running on http://localhost:${PORT}`);
-});
+async function startServer() {
+  try {
+    await connectDB();
+    server.listen(PORT, () => {
+      console.log(`🚀 Authentication & Real-Time Socket.io Server running on http://localhost:${PORT}`);
+    });
+  } catch (err) {
+    console.error('❌ Fatal startup error:', err.message);
+    process.exit(1);
+  }
+}
+
+startServer();
 

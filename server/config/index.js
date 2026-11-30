@@ -141,6 +141,11 @@ export function loadConfig(env = process.env) {
   const jwtSecret = resolveJwtSecret(env, nodeEnv);
 
   const mongoUri = (env.MONGODB_URI || env.MONGO_URI || '').trim() || 'mongodb://127.0.0.1:27017/chatbot';
+  const rawStartupPolicy = (env.MONGO_STARTUP_POLICY || '').trim().toLowerCase();
+  const mongoStartupPolicy =
+    rawStartupPolicy === 'fail-fast' || rawStartupPolicy === 'degraded'
+      ? rawStartupPolicy
+      : (nodeEnv === 'production' ? 'fail-fast' : 'degraded');
   const frontendUrl = (env.FRONTEND_URL || 'http://localhost:5173').trim();
   const corsOrigins = parseCorsOrigins(env.CORS_ORIGINS, frontendUrl);
 
@@ -198,6 +203,7 @@ export function loadConfig(env = process.env) {
     jwtSecret,
     jwtExpiresIn: (env.JWT_EXPIRES_IN || '7d').trim(),
     mongoUri,
+    mongoStartupPolicy,
     frontendUrl,
     corsOrigins: Object.freeze(corsOrigins),
     adminEmails: Object.freeze(adminEmails),

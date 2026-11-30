@@ -1,0 +1,56 @@
+import mongoose from 'mongoose';
+
+/**
+ * Attachment metadata model.
+ * Binary bytes are stored in MongoDB GridFS (bucket: "attachments"), referenced by `storageRef`,
+ * keeping large base64 blobs out of standard MongoDB documents.
+ */
+const attachmentSchema = new mongoose.Schema(
+  {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true
+    },
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 255
+    },
+    mimeType: {
+      type: String,
+      required: true,
+      trim: true,
+      default: 'application/octet-stream'
+    },
+    size: {
+      type: Number,
+      required: true,
+      min: 0
+    },
+    storageRef: {
+      type: String,
+      required: true
+    },
+    storageBackend: {
+      type: String,
+      enum: ['gridfs'],
+      default: 'gridfs'
+    },
+    extractedText: {
+      type: String,
+      default: ''
+    }
+  },
+  {
+    timestamps: true
+  }
+);
+
+attachmentSchema.index({ userId: 1, createdAt: -1 });
+
+const Attachment =
+  mongoose.models.Attachment || mongoose.model('Attachment', attachmentSchema);
+
+export default Attachment;

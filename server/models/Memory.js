@@ -25,6 +25,21 @@ const memorySchema = new mongoose.Schema(
     rawText: {
       type: String,
       default: ''
+    },
+    source: {
+      type: String,
+      enum: ['manual', 'extracted', 'migrated'],
+      default: 'extracted'
+    },
+    confidence: {
+      type: Number,
+      min: 0,
+      max: 1,
+      default: 1
+    },
+    lastUsedAt: {
+      type: Date,
+      default: null
     }
   },
   {
