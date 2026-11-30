@@ -1,6 +1,6 @@
 # CHATBOT2-MAIN – UPGRADE ROADMAP
 
-> Derived from `AUDIT.md` (Phase 0). Every task cites the audit finding it resolves (`SEC-xx`, `DB-xx`, `AI-xx`, `F-xx`, `FE-xx`, …). **Status:** Phase 0, Phase 1A, and Phase 1B are completed; Phase 1C and later phases have not been started.
+> Derived from `AUDIT.md` (Phase 0). Every task cites the audit finding it resolves (`SEC-xx`, `DB-xx`, `AI-xx`, `F-xx`, `FE-xx`, …). **Status:** Phase 0, Phase 1A, Phase 1B, and Phase 1C are completed; Phase 1D and later phases have not been started.
 >
 > **Guiding rules (from the project brief):** keep React + Vite, Node + Express, MongoDB and the existing providers (Gemini, OpenAI, Groq, OpenRouter, DALL-E/Pollinations); no PostgreSQL, Redis, LangChain or other frameworks without a demonstrated need; improve existing services rather than rebuild; migrate incrementally and non-destructively; preserve working functionality; prioritise security, reliability, maintainability.
 
@@ -15,7 +15,7 @@ flowchart TD
   P0["Phase 0 – Baseline audit (DONE)"]
   P1A["1A Safety net: backups + tests + config + lint (DONE)"]
   P1B["1B Auth and authorization hardening (DONE)"]
-  P1C["1C Socket.IO hardening"]
+  P1C["1C Socket.IO hardening (DONE)"]
   P1D["1D MongoDB models + repositories"]
   P1E["1E JSON→Mongo migration + cut-over"]
   P2["Phase 2 – AI service refactor"]
@@ -98,9 +98,9 @@ Make authentication, authorization, API surface, sockets and persistence safe an
 | 1B.6 ✅ | Input validation schemas (`server/middleware/validate.js`) rejecting operator keys; generic auth error messages; centralized `errorHandler` that never echoes internals | SEC-15, API-01/02 | P1 | 1B.2 |
 | 1B.7 ✅ | Token revocation via `tokenVersion`, `POST /api/auth/logout`, password-reset & account-deletion invalidation *(rotating HttpOnly `RefreshToken` cookies deferred to Phase 1D)* | SEC-14 | P1 | 1D (RefreshToken) |
 | 1B.8 ✅ | Password policy (≥8 chars enforced backend & frontend) *(optional e-mail verification deferred)* | SEC-24 | P2 | 1B.1 |
-| 1C.1 [ ] | Socket.IO `io.use` JWT middleware; remove client-supplied identity branch in `user:authenticate`; per-user rooms `user:<id>`; presence limited to what is needed (no ids for guests) | SEC-05, 17 | P0 | 1B.2 |
-| 1C.2 [ ] | **Remove global `io.emit('instant_message_received')` and global bot-typing**; emit to the requesting user's room only | SEC-03 | P0 | 1C.1 |
-| 1C.3 [ ] *(Optional)* | Event schemas + throttling; drop unused `message:send_instant`; origin allow-list | SEC-17 | P2 | 1C.1 |
+| 1C.1 ✅ | Socket.IO `io.use` JWT middleware (`server/socket/index.js`); removed client-supplied identity branch in `user:authenticate`; server-derived per-user rooms `user:<id>`; sanitized presence (count only for guests, no `userId`/email) | SEC-05, 17 | P0 | 1B.2 |
+| 1C.2 ✅ | **Removed global `io.emit('instant_message_received')` and global bot-typing/user-typing**; scoped all private events to the requesting user's room (`io.to(userRoom)`) | SEC-03 | P0 | 1C.1 |
+| 1C.3 ✅ *(Optional)* | Event payload validation + per-socket throttling; removed unused `message:send_instant`; enforced `config.corsOrigins` allow-list on Socket.IO | SEC-17 | P2 | 1C.1 |
 | 1D.1 [ ] | Define Mongoose models + indexes from `AUDIT.md §10.4`: `User`, `Conversation`, `Message`, `Attachment` (bytes in GridFS or object storage), `Memory` (extend), `AnalyticsEvent`, `PasswordResetToken`, `RefreshToken` | DB-01, 05 | P0 | 1A.3 |
 | 1D.2 [ ] | Repositories (`UserRepo`, `ConversationRepo`, …) used by routes; **unique indexes** on username/email handle E11000 (fixes signup race); `mongoose.set('sanitizeFilter', true)` | DB-05, SEC-11 | P0 | 1D.1 |
 | 1D.3 [ ] | Mongo startup policy: fail-fast (or explicit degraded mode with visible status); remove `getMongoStatus().uri`; readiness endpoint | DB-06, SEC-22 | P1 | 1D.1 |
@@ -515,5 +515,5 @@ Final README, diagrams, screenshots/demo, resume text with verified metrics, sec
 | TS-01, TS-02 | 1A.2, 1A.4, Phase 7 |
 | DEP-01…05, DOC-01/02 | 1E.4, 7.8, 7.9, 8.2 |
 
-*End of roadmap. Phase 1A and Phase 1B are complete; Phase 1C has not been started.*
+*End of roadmap. Phase 1A, Phase 1B, and Phase 1C are complete; Phase 1D has not been started.*
 

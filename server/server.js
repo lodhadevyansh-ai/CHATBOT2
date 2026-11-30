@@ -2,8 +2,6 @@ import 'dotenv/config';
 import http from 'http';
 import express from 'express';
 import cors from 'cors';
-import { Server } from 'socket.io';
-import jwt from 'jsonwebtoken';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import authRoutes from './routes/auth.js';
@@ -14,11 +12,10 @@ import { config } from './config/index.js';
 import { securityHeaders } from './middleware/securityHeaders.js';
 import { apiLimiter } from './middleware/rateLimit.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { setupSocketIO } from './socket/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-const JWT_SECRET = config.jwtSecret;
 
 const app = express();
 const PORT = config.port;
@@ -42,163 +39,9 @@ app.use(
 app.use(express.json({ limit: config.jsonBodyLimit }));
 app.use(express.urlencoded({ limit: config.jsonBodyLimit, extended: true }));
 
-// HTTP Server & Socket.IO Setup
+// HTTP Server & Hardened Socket.IO Setup (Phase 1C)
 const server = http.createServer(app);
-const io = new Server(server, {
-  cors: {
-    origin: '*',
-    methods: ['GET', 'POST']
-  }
-});
-
-// Store connected users: socket.id => { socketId, userId, username, isGuest, connectedAt }
-const connectedUsers = new Map();
-
-const broadcastOnlineUsers = () => {
-  const usersList = Array.from(connectedUsers.values()).map(u => ({
-    socketId: u.socketId,
-    userId: u.userId,
-    username: u.username,
-    isGuest: u.isGuest,
-    connectedAt: u.connectedAt
-  }));
-
-  io.emit('online_users_update', {
-    count: usersList.length,
-    users: usersList
-  });
-};
-
-io.on('connection', (socket) => {
-  let userInfo = {
-    socketId: socket.id,
-    userId: null,
-    username: `Guest-${socket.id.substring(0, 5)}`,
-    isGuest: true,
-    connectedAt: new Date().toISOString()
-  };
-
-  // Try to authenticate socket user if token provided
-  const token = socket.handshake.auth?.token || socket.handshake.query?.token;
-  if (token) {
-    try {
-      const decoded = jwt.verify(token, JWT_SECRET);
-      if (decoded && decoded.id) {
-        userInfo = {
-          socketId: socket.id,
-          userId: decoded.id,
-          username: decoded.username || `User-${decoded.id}`,
-          isGuest: false,
-          connectedAt: new Date().toISOString()
-        };
-      }
-    } catch {
-      // Invalid token fallback to guest
-    }
-  }
-
-  connectedUsers.set(socket.id, userInfo);
-  console.log(`⚡ Socket connected: ${socket.id} (${userInfo.username})`);
-  
-  // Broadcast updated online users list
-  broadcastOnlineUsers();
-
-  // Send welcome ack to client with initial presence data
-  socket.emit('socket:connected', {
-    socketId: socket.id,
-    user: userInfo,
-    onlineCount: connectedUsers.size
-  });
-
-  // Client requests current online users
-  socket.on('users:get_online', () => {
-    socket.emit('online_users_update', {
-      count: connectedUsers.size,
-      users: Array.from(connectedUsers.values())
-    });
-  });
-
-  // Client re-authenticates socket user on login or account switch
-  socket.on('user:authenticate', (data = {}) => {
-    const token = data.token || socket.handshake.auth?.token;
-    const clientUser = data.user;
-    let updated = false;
-
-    if (token) {
-      try {
-        const decoded = jwt.verify(token, JWT_SECRET);
-        if (decoded && decoded.id) {
-          userInfo.userId = decoded.id;
-          userInfo.username = decoded.username || (clientUser && (clientUser.username || clientUser.name)) || `User-${decoded.id}`;
-          userInfo.isGuest = false;
-          updated = true;
-        }
-      } catch {
-        // Fallback to clientUser if token verify fails
-      }
-    }
-
-    if (!updated && clientUser && (clientUser.username || clientUser.name)) {
-      userInfo.username = clientUser.username || clientUser.name;
-      userInfo.userId = clientUser.id || userInfo.userId;
-      userInfo.isGuest = false;
-      updated = true;
-    }
-
-    if (updated) {
-      connectedUsers.set(socket.id, userInfo);
-      broadcastOnlineUsers();
-    }
-  });
-
-  // Real-Time Typing events
-  socket.on('typing:start', (data = {}) => {
-    socket.broadcast.emit('user_typing_start', {
-      socketId: socket.id,
-      username: userInfo.username,
-      userId: userInfo.userId,
-      isGuest: userInfo.isGuest,
-      conversationId: data.conversationId || null
-    });
-  });
-
-  socket.on('typing:stop', (data = {}) => {
-    socket.broadcast.emit('user_typing_stop', {
-      socketId: socket.id,
-      username: userInfo.username,
-      userId: userInfo.userId,
-      conversationId: data.conversationId || null
-    });
-  });
-
-  // Real-Time Instant Messages event
-  socket.on('message:send_instant', (msgData) => {
-    socket.broadcast.emit('instant_message_received', {
-      ...msgData,
-      senderUsername: userInfo.username,
-      senderSocketId: socket.id,
-      timestamp: new Date().toISOString()
-    });
-  });
-
-  // Ping event for measuring connection latency
-  socket.on('ping_check', (clientTime, callback) => {
-    if (typeof callback === 'function') {
-      callback(new Date().getTime());
-    }
-  });
-
-  socket.on('disconnect', () => {
-    console.log(`❌ Socket disconnected: ${socket.id} (${userInfo.username})`);
-    connectedUsers.delete(socket.id);
-    
-    // Broadcast user stopped typing when disconnected
-    socket.broadcast.emit('user_typing_stop', { socketId: socket.id, username: userInfo.username });
-    
-    // Broadcast updated online users
-    broadcastOnlineUsers();
-  });
-});
+const { io, connectedUsers } = setupSocketIO(server);
 
 // Attach socket io instance to app for express route handlers
 app.set('io', io);

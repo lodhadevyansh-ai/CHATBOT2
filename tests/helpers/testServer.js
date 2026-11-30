@@ -6,8 +6,9 @@ import analyticsRoutes from '../../server/routes/analytics.js';
 import { config } from '../../server/config/index.js';
 import { securityHeaders } from '../../server/middleware/securityHeaders.js';
 import { errorHandler } from '../../server/middleware/errorHandler.js';
+import { setupSocketIO } from '../../server/socket/index.js';
 
-export async function createTestAppServer() {
+export async function createTestAppServer({ withSocket = false, socketOptions = {} } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(securityHeaders);
@@ -18,6 +19,12 @@ export async function createTestAppServer() {
   app.use(errorHandler);
 
   const server = http.createServer(app);
+  let socketCtx = null;
+  if (withSocket) {
+    socketCtx = setupSocketIO(server, socketOptions);
+    app.set('io', socketCtx.io);
+  }
+
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
   const { port } = server.address();
@@ -25,6 +32,8 @@ export async function createTestAppServer() {
 
   return {
     baseUrl,
+    io: socketCtx?.io || null,
+    connectedUsers: socketCtx?.connectedUsers || null,
     async request(method, pathname, { body, rawBody, token, headers: extraHeaders } = {}) {
       const headers = { ...(extraHeaders || {}) };
       if (body !== undefined || rawBody !== undefined) {
@@ -48,7 +57,11 @@ export async function createTestAppServer() {
       return { status: res.status, data, headers: res.headers };
     },
     async close() {
-      await new Promise((resolve) => server.close(resolve));
+      if (socketCtx?.io) {
+        await new Promise((resolve) => socketCtx.io.close(resolve));
+      } else {
+        await new Promise((resolve) => server.close(resolve));
+      }
     }
   };
 }
