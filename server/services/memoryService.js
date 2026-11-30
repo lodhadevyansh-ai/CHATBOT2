@@ -1,4 +1,4 @@
-import Memory from '../models/Memory.js';
+import { MemoryRepo } from '../repositories/MemoryRepo.js';
 import { isMongoConnected } from '../db/mongo.js';
 import { db } from '../db.js';
 
@@ -10,7 +10,7 @@ export async function getUserMemories(userId) {
 
   if (isMongoConnected()) {
     try {
-      const docs = await Memory.find({ userId }).sort({ updatedAt: -1 }).lean();
+      const docs = await MemoryRepo.listByUser(userId);
       return docs.map(d => ({
         id: d._id.toString(),
         userId: d.userId,
@@ -54,16 +54,13 @@ export async function saveMemory(userId, key, value, rawText = '', category = 'f
 
   if (isMongoConnected()) {
     try {
-      savedDoc = await Memory.findOneAndUpdate(
-        { userId, key: cleanKey },
-        {
-          key: cleanKey,
-          value: cleanValue,
-          rawText: rawText || `User memory: ${cleanKey} = ${cleanValue}`,
-          category: category || 'fact'
-        },
-        { upsert: true, new: true, runValidators: true }
-      ).lean();
+      savedDoc = await MemoryRepo.upsertForUser(userId, {
+        key: cleanKey,
+        value: cleanValue,
+        rawText: rawText || `User memory: ${cleanKey} = ${cleanValue}`,
+        category: category || 'fact',
+        source: 'extracted'
+      });
     } catch (err) {
       console.warn('Failed to upsert memory in MongoDB:', err.message);
     }
@@ -92,11 +89,7 @@ export async function deleteMemory(userId, memoryId) {
   let mongoDeleted = false;
   if (isMongoConnected()) {
     try {
-      const res = await Memory.deleteOne({
-        userId,
-        $or: [{ _id: memoryId }, { key: memoryId }]
-      });
-      mongoDeleted = res.deletedCount > 0;
+      mongoDeleted = await MemoryRepo.deleteByIdForUser(userId, memoryId);
     } catch (err) {
       console.warn('MongoDB delete failed:', err.message);
     }
@@ -114,7 +107,7 @@ export async function clearUserMemories(userId) {
 
   if (isMongoConnected()) {
     try {
-      await Memory.deleteMany({ userId });
+      await MemoryRepo.clearForUser(userId);
     } catch (err) {
       console.warn('MongoDB clear memories failed:', err.message);
     }

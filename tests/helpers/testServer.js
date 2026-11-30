@@ -7,6 +7,7 @@ import { config } from '../../server/config/index.js';
 import { securityHeaders } from '../../server/middleware/securityHeaders.js';
 import { errorHandler } from '../../server/middleware/errorHandler.js';
 import { setupSocketIO } from '../../server/socket/index.js';
+import { getReadinessStatus } from '../../server/db/mongo.js';
 
 export async function createTestAppServer({ withSocket = false, socketOptions = {} } = {}) {
   const app = express();
@@ -16,6 +17,14 @@ export async function createTestAppServer({ withSocket = false, socketOptions = 
   app.use('/api/auth', authRoutes);
   app.use('/api/chat', chatRoutes);
   app.use('/api/analytics', analyticsRoutes);
+  app.get('/api/ready', (req, res) => {
+    const readiness = getReadinessStatus();
+    res.status(readiness.ready ? 200 : 503).json({
+      status: readiness.status,
+      time: new Date().toISOString(),
+      database: readiness.database
+    });
+  });
   app.use(errorHandler);
 
   const server = http.createServer(app);

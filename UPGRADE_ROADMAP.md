@@ -1,6 +1,6 @@
 # CHATBOT2-MAIN – UPGRADE ROADMAP
 
-> Derived from `AUDIT.md` (Phase 0). Every task cites the audit finding it resolves (`SEC-xx`, `DB-xx`, `AI-xx`, `F-xx`, `FE-xx`, …). **Status:** Phase 0, Phase 1A, Phase 1B, and Phase 1C are completed; Phase 1D and later phases have not been started.
+> Derived from `AUDIT.md` (Phase 0). Every task cites the audit finding it resolves (`SEC-xx`, `DB-xx`, `AI-xx`, `F-xx`, `FE-xx`, …). **Status:** Phase 0, Phase 1A, Phase 1B, Phase 1C, and Phase 1D are completed; Phase 1E and later phases have not been started.
 >
 > **Guiding rules (from the project brief):** keep React + Vite, Node + Express, MongoDB and the existing providers (Gemini, OpenAI, Groq, OpenRouter, DALL-E/Pollinations); no PostgreSQL, Redis, LangChain or other frameworks without a demonstrated need; improve existing services rather than rebuild; migrate incrementally and non-destructively; preserve working functionality; prioritise security, reliability, maintainability.
 
@@ -16,7 +16,7 @@ flowchart TD
   P1A["1A Safety net: backups + tests + config + lint (DONE)"]
   P1B["1B Auth and authorization hardening (DONE)"]
   P1C["1C Socket.IO hardening (DONE)"]
-  P1D["1D MongoDB models + repositories"]
+  P1D["1D MongoDB models + repositories (DONE)"]
   P1E["1E JSON→Mongo migration + cut-over"]
   P2["Phase 2 – AI service refactor"]
   P3["Phase 3 – Memory + RAG"]
@@ -101,9 +101,9 @@ Make authentication, authorization, API surface, sockets and persistence safe an
 | 1C.1 ✅ | Socket.IO `io.use` JWT middleware (`server/socket/index.js`); removed client-supplied identity branch in `user:authenticate`; server-derived per-user rooms `user:<id>`; sanitized presence (count only for guests, no `userId`/email) | SEC-05, 17 | P0 | 1B.2 |
 | 1C.2 ✅ | **Removed global `io.emit('instant_message_received')` and global bot-typing/user-typing**; scoped all private events to the requesting user's room (`io.to(userRoom)`) | SEC-03 | P0 | 1C.1 |
 | 1C.3 ✅ *(Optional)* | Event payload validation + per-socket throttling; removed unused `message:send_instant`; enforced `config.corsOrigins` allow-list on Socket.IO | SEC-17 | P2 | 1C.1 |
-| 1D.1 [ ] | Define Mongoose models + indexes from `AUDIT.md §10.4`: `User`, `Conversation`, `Message`, `Attachment` (bytes in GridFS or object storage), `Memory` (extend), `AnalyticsEvent`, `PasswordResetToken`, `RefreshToken` | DB-01, 05 | P0 | 1A.3 |
-| 1D.2 [ ] | Repositories (`UserRepo`, `ConversationRepo`, …) used by routes; **unique indexes** on username/email handle E11000 (fixes signup race); `mongoose.set('sanitizeFilter', true)` | DB-05, SEC-11 | P0 | 1D.1 |
-| 1D.3 [ ] | Mongo startup policy: fail-fast (or explicit degraded mode with visible status); remove `getMongoStatus().uri`; readiness endpoint | DB-06, SEC-22 | P1 | 1D.1 |
+| 1D.1 ✅ | Defined/extended all 8 Mongoose models + indexes per `AUDIT.md §10.4` (`User`, `Conversation`, `Message`, `Attachment` with GridFS bytes, `Memory`, `AnalyticsEvent`, `PasswordResetToken`, `RefreshToken`) | DB-01, 05 | P0 | 1A.3 |
+| 1D.2 ✅ | Added 8 user-scoped repositories (`server/repositories/`) + `E11000` `DuplicateKeyError` translation; unique indexes on lowercase `email`/`username`; enabled `mongoose.set('sanitizeFilter', true)` centrally | DB-05, SEC-11 | P0 | 1D.1 |
+| 1D.3 ✅ | Explicit Mongo startup policy (`fail-fast` in prod, `degraded` in dev/test); removed `getMongoStatus().uri` and URI/credential logs; added `GET /api/ready` readiness endpoint | DB-06, SEC-22 | P1 | 1D.1 |
 | 1E.1 [ ] | **Migration script**: dry-run report → backup → idempotent upsert of users, conversations→(Conversation, Message), attachments→Attachment, memories (dedupe the Mongo/JSON copies, prefer newest `updatedAt`), analytics→AnalyticsEvent (aggregate import); preserve original UUIDs as `legacyId` | DB-01/03 | P0 | 1D.2 |
 | 1E.2 [ ] | **Shadow period**: routes read/write Mongo; JSON store becomes read-only fallback behind a flag; compare counts/checksums; then remove `db.js` and JSON writes | DB-01/02/04 | P0 | 1E.1 |
 | 1E.3 [ ] | Deletion service: delete user ⇒ conversations, messages, attachments, memories, tokens, analytics linkage | SEC-19, DB-07 | P1 | 1D.2 |
@@ -515,5 +515,5 @@ Final README, diagrams, screenshots/demo, resume text with verified metrics, sec
 | TS-01, TS-02 | 1A.2, 1A.4, Phase 7 |
 | DEP-01…05, DOC-01/02 | 1E.4, 7.8, 7.9, 8.2 |
 
-*End of roadmap. Phase 1A, Phase 1B, and Phase 1C are complete; Phase 1D has not been started.*
+*End of roadmap. Phase 1A–1D are complete; Phase 1E has not been started.*
 
