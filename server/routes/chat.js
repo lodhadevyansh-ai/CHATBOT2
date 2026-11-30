@@ -1,6 +1,9 @@
 import express from 'express';
-import { db } from '../db.js';
+import mongoose from 'mongoose';
 import { config } from '../config/index.js';
+import { isMongoConnected, getMongoStatus } from '../db/mongo.js';
+import { jsonReadFallback } from '../db/jsonFallback.js';
+import { ConversationRepo, MessageRepo, AttachmentRepo } from '../repositories/index.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { optionalAuth } from '../middleware/optionalAuth.js';
 import { aiLimiter, guestGenerateLimiter } from '../middleware/rateLimit.js';
@@ -9,7 +12,6 @@ import { generateAIResponse, processCodeAssistantTask } from '../services/aiServ
 import { generateAIImage } from '../services/imageService.js';
 import { translateText } from '../services/translationService.js';
 import { getUserMemories, saveMemory, deleteMemory, clearUserMemories } from '../services/memoryService.js';
-import { getMongoStatus } from '../db/mongo.js';
 import { analyticsService } from '../services/analyticsService.js';
 import { getUserRoom } from '../socket/index.js';
 
@@ -22,6 +24,72 @@ function generateRateLimit(req, res, next) {
     return guestGenerateLimiter(req, res, next);
   }
   return aiLimiter(req, res, next);
+}
+
+function formatConversationSummary(doc) {
+  if (!doc) return null;
+  return {
+    id: doc._id ? doc._id.toString() : doc.id,
+    userId: doc.userId ? doc.userId.toString() : doc.userId,
+    title: doc.title,
+    messageCount: doc.messageCount ?? (Array.isArray(doc.messages) ? doc.messages.length : 0),
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt
+  };
+}
+
+/**
+ * Reconstruct legacy Q&A message pairs from ordered MongoDB Message documents
+ * so the existing React frontend renders conversations without breaking changes.
+ */
+function buildQAPairs(messages = [], attachmentMap = new Map()) {
+  const pairs = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === 'user') {
+      const next = messages[i + 1];
+      const hasAnswer = next && next.role === 'assistant';
+      const attachments = (m.attachmentIds || [])
+        .map((id) => attachmentMap.get(id.toString()))
+        .filter(Boolean)
+        .map((att) => ({
+          id: att._id.toString(),
+          name: att.name,
+          type: att.mimeType,
+          mimeType: att.mimeType,
+          isImage: Boolean(att.mimeType && att.mimeType.startsWith('image/')),
+          size: att.size
+        }));
+
+      pairs.push({
+        id: m._id.toString(),
+        question: m.content || '',
+        answer: hasAnswer ? (next.content || '') : '',
+        attachments,
+        timestamp: m.createdAt
+      });
+      if (hasAnswer) i += 1;
+    } else if (m.role === 'assistant') {
+      pairs.push({
+        id: m._id.toString(),
+        question: '',
+        answer: m.content || '',
+        attachments: [],
+        timestamp: m.createdAt
+      });
+    }
+  }
+  return pairs;
+}
+
+function decodeAttachmentBuffer(rawData) {
+  if (!rawData) return Buffer.alloc(0);
+  if (Buffer.isBuffer(rawData)) return rawData;
+  if (typeof rawData === 'string') {
+    const base64 = rawData.includes(',') ? rawData.split(',')[1] : rawData;
+    return Buffer.from(base64, 'base64');
+  }
+  return Buffer.alloc(0);
 }
 
 // POST /api/chat/translate - On-The-Fly Translation Endpoint (authenticated + rate-limited)
@@ -43,10 +111,10 @@ router.post(
     try {
       const { text, targetLanguage } = req.body;
       const translated = await translateText(text, targetLanguage || 'en');
-      analyticsService.trackFeature('translation');
+      analyticsService.trackFeature('translation', 'auto', req.user.id);
       res.json({ translatedText: translated, targetLanguage: targetLanguage || 'en' });
     } catch (err) {
-      console.error('Error in translation endpoint:', err);
+      console.error('Error in translation endpoint:', err.message);
       res.status(500).json({ error: 'Failed to complete translation.' });
     }
   }
@@ -70,11 +138,11 @@ router.post(
     try {
       const { prompt } = req.body;
       const response = await generateAIImage(prompt);
-      analyticsService.trackFeature('image_generation');
+      analyticsService.trackFeature('image_generation', 'gemini', req.user.id);
       analyticsService.trackMessage({ userId: req.user.id, model: 'gemini', command: '/image' });
       res.json({ response });
     } catch (err) {
-      console.error('Error generating image:', err);
+      console.error('Error generating image:', err.message);
       res.status(500).json({ error: 'Failed to generate image.' });
     }
   }
@@ -106,12 +174,12 @@ router.post(
         mode || 'full',
         model || 'auto'
       );
-      analyticsService.trackFeature('code_assistant', model || 'auto');
+      analyticsService.trackFeature('code_assistant', model || 'auto', req.user.id);
       analyticsService.trackMessage({ userId: req.user.id, model: model || 'auto', command: '/code' });
 
       res.json({ analysis });
     } catch (err) {
-      console.error('Error in code assistant endpoint:', err);
+      console.error('Error in code assistant endpoint:', err.message);
       res.status(500).json({ error: 'Failed to complete code assistant analysis.' });
     }
   }
@@ -140,7 +208,6 @@ router.post(
         return res.status(400).json({ error: 'Prompt or attachment is required.' });
       }
 
-      // Authenticated users get their verified userId; guests pass null so no memory is persisted or shared
       const persistenceUserId = req.isGuest ? null : req.user.id;
       const analyticsUserId = req.isGuest ? req.guestId : req.user.id;
       const userRoom = !req.isGuest && req.user?.id ? getUserRoom(req.user.id) : null;
@@ -196,7 +263,7 @@ router.post(
         io.to(userRoom).emit('bot_typing_stop');
         io.to(userRoom).emit('ai_error', { error: 'Failed to generate AI response.' });
       }
-      console.error('Error generating AI response:', err);
+      console.error('Error generating AI response:', err.message);
       res.status(500).json({ error: 'Failed to generate AI response.' });
     }
   }
@@ -204,19 +271,17 @@ router.post(
 
 // --- AI Memory CRUD Endpoints (strictly authenticated; identity derived from JWT only) ---
 
-// GET /api/chat/memory - Retrieve all memories & MongoDB status for authenticated user
 router.get('/memory', requireAuth, async (req, res) => {
   try {
     const memories = await getUserMemories(req.user.id);
     const mongoStatus = getMongoStatus();
     res.json({ memories, mongoStatus });
   } catch (err) {
-    console.error('Error fetching AI memories:', err);
+    console.error('Error fetching AI memories:', err.message);
     res.status(500).json({ error: 'Failed to fetch AI memories.' });
   }
 });
 
-// POST /api/chat/memory - Manually store or update a memory for authenticated user
 router.post(
   '/memory',
   requireAuth,
@@ -248,13 +313,12 @@ router.post(
       const mongoStatus = getMongoStatus();
       res.status(201).json({ memory, mongoStatus });
     } catch (err) {
-      console.error('Error saving AI memory:', err);
+      console.error('Error saving AI memory:', err.message);
       res.status(500).json({ error: 'Failed to save AI memory.' });
     }
   }
 );
 
-// DELETE /api/chat/memory/:id - Delete a specific memory item for authenticated user
 router.delete('/memory/:id', requireAuth, async (req, res) => {
   try {
     const success = await deleteMemory(req.user.id, req.params.id);
@@ -263,18 +327,17 @@ router.delete('/memory/:id', requireAuth, async (req, res) => {
     }
     res.json({ message: 'Memory item deleted successfully.' });
   } catch (err) {
-    console.error('Error deleting AI memory:', err);
+    console.error('Error deleting AI memory:', err.message);
     res.status(500).json({ error: 'Failed to delete AI memory.' });
   }
 });
 
-// DELETE /api/chat/memory - Clear all memories for authenticated user
 router.delete('/memory', requireAuth, async (req, res) => {
   try {
     await clearUserMemories(req.user.id);
     res.json({ message: 'All memories cleared successfully.' });
   } catch (err) {
-    console.error('Error clearing AI memories:', err);
+    console.error('Error clearing AI memories:', err.message);
     res.status(500).json({ error: 'Failed to clear AI memories.' });
   }
 });
@@ -314,9 +377,6 @@ router.get(
         { id: 'ex-7', title: 'Generate Image', category: 'AI Image', icon: '🎨', prompt: 'Generate an image of a majestic pirate ship sailing on a stormy ocean at sunset with dramatic lighting.' }
       ];
 
-      const userConvs = db.getConversationsByUser ? db.getConversationsByUser(userId, '') : [];
-      const memories = await getUserMemories(userId);
-
       const results = {
         chats: [],
         files: [],
@@ -325,70 +385,71 @@ router.get(
         memories: []
       };
 
-      userConvs.forEach(conv => {
-        const titleMatch = conv.title && conv.title.toLowerCase().includes(query);
-        const matchingMsgs = Array.isArray(conv.messages) ? conv.messages.filter(m =>
-          (m.question && m.question.toLowerCase().includes(query)) ||
-          (m.answer && m.answer.toLowerCase().includes(query))
-        ) : [];
+      if (isMongoConnected()) {
+        const userConvs = await ConversationRepo.listByUser(userId, { limit: 100 });
+        const userAttachments = await AttachmentRepo.listByUser(userId, { limit: 100 });
 
-        if (titleMatch || matchingMsgs.length > 0) {
-          results.chats.push({
-            id: conv.id,
-            title: conv.title || 'Untitled Chat',
-            updatedAt: conv.updatedAt || conv.createdAt,
-            messageCount: conv.messages ? conv.messages.length : 0,
-            matchingSnippet: matchingMsgs.length > 0
-              ? (matchingMsgs[0].question || matchingMsgs[0].answer).substring(0, 120) + '...'
-              : 'Conversation title match'
-          });
+        for (const conv of userConvs) {
+          const titleMatch = !query || (conv.title && conv.title.toLowerCase().includes(query));
+          if (titleMatch) {
+            results.chats.push({
+              id: conv._id.toString(),
+              title: conv.title || 'Untitled Chat',
+              updatedAt: conv.updatedAt || conv.createdAt,
+              messageCount: conv.messageCount || 0,
+              matchingSnippet: 'Conversation title match'
+            });
+          }
         }
 
-        if (Array.isArray(conv.messages)) {
-          conv.messages.forEach(m => {
-            if (Array.isArray(m.attachments)) {
-              m.attachments.forEach(att => {
-                const nameMatch = att.name && att.name.toLowerCase().includes(query);
-                const textMatch = att.text && att.text.toLowerCase().includes(query);
-                const typeMatch = att.type && att.type.toLowerCase().includes(query);
+        for (const att of userAttachments) {
+          const nameMatch = att.name && att.name.toLowerCase().includes(query);
+          const textMatch = att.extractedText && att.extractedText.toLowerCase().includes(query);
+          const typeMatch = att.mimeType && att.mimeType.toLowerCase().includes(query);
+          if (!query || nameMatch || textMatch || typeMatch) {
+            results.files.push({
+              id: att._id.toString(),
+              name: att.name,
+              type: att.mimeType || 'file',
+              matchedInText: Boolean(textMatch)
+            });
+          }
+        }
+      } else if (config.jsonReadFallback) {
+        const userConvs = jsonReadFallback.getConversationsByUser(userId, '');
+        userConvs.forEach((conv) => {
+          const titleMatch = !query || (conv.title && conv.title.toLowerCase().includes(query));
+          if (titleMatch) {
+            results.chats.push({
+              id: conv.id,
+              title: conv.title || 'Untitled Chat',
+              updatedAt: conv.updatedAt || conv.createdAt,
+              messageCount: conv.messages ? conv.messages.length : 0,
+              matchingSnippet: 'Conversation title match'
+            });
+          }
+        });
+      }
 
-                if (nameMatch || textMatch || typeMatch || !query) {
-                  if (!results.files.some(f => f.name === att.name && f.convId === conv.id)) {
-                    results.files.push({
-                      id: att.id || `${conv.id}-${att.name}`,
-                      name: att.name,
-                      type: att.type || 'file',
-                      convId: conv.id,
-                      convTitle: conv.title,
-                      matchedInText: Boolean(textMatch)
-                    });
-                  }
-                }
-              });
-            }
-          });
+      const memories = await getUserMemories(userId);
+      memories.forEach((mem) => {
+        const keyMatch = mem.key && mem.key.toLowerCase().includes(query);
+        const valMatch = mem.value && mem.value.toLowerCase().includes(query);
+        const catMatch = mem.category && mem.category.toLowerCase().includes(query);
+        if (!query || keyMatch || valMatch || catMatch) {
+          results.memories.push(mem);
         }
       });
 
-      ALL_PROMPT_EXAMPLES.forEach(p => {
+      ALL_PROMPT_EXAMPLES.forEach((p) => {
         if (!query || p.title.toLowerCase().includes(query) || p.category.toLowerCase().includes(query) || p.prompt.toLowerCase().includes(query)) {
           results.prompts.push(p);
         }
       });
 
-      AVAILABLE_COMMANDS.forEach(cmd => {
+      AVAILABLE_COMMANDS.forEach((cmd) => {
         if (!query || cmd.command.toLowerCase().includes(query) || cmd.name.toLowerCase().includes(query) || cmd.desc.toLowerCase().includes(query)) {
           results.commands.push(cmd);
-        }
-      });
-
-      memories.forEach(mem => {
-        const keyMatch = mem.key && mem.key.toLowerCase().includes(query);
-        const valMatch = mem.value && mem.value.toLowerCase().includes(query);
-        const catMatch = mem.category && mem.category.toLowerCase().includes(query);
-
-        if (!query || keyMatch || valMatch || catMatch) {
-          results.memories.push(mem);
         }
       });
 
@@ -399,67 +460,98 @@ router.get(
         results
       });
     } catch (err) {
-      console.error('Error executing universal search:', err);
+      console.error('Error executing universal search:', err.message);
       res.status(500).json({ error: 'Failed to perform search query.' });
     }
   }
 );
 
-// --- Conversations Management ---
+// --- Conversations Management (MongoDB primary; optional read-only JSON fallback on reads) ---
 
-// GET /api/chat/conversations - List all conversations for authenticated user
 router.get(
   '/conversations',
   requireAuth,
   validateQuery({
     search: { type: 'string', maxLength: 200 }
   }),
-  (req, res) => {
+  async (req, res) => {
     try {
       const searchQuery = req.query.search || '';
-      const conversations = db.getConversationsByUser(req.user.id, searchQuery);
-      res.json({ conversations });
+      if (isMongoConnected()) {
+        const docs = await ConversationRepo.listByUser(req.user.id, { search: searchQuery });
+        return res.json({ conversations: docs.map(formatConversationSummary) });
+      }
+      if (config.jsonReadFallback) {
+        const legacyConvs = jsonReadFallback.getConversationsByUser(req.user.id, searchQuery);
+        return res.json({ conversations: legacyConvs.map(formatConversationSummary) });
+      }
+      return res.status(503).json({ error: 'Database temporarily unavailable.' });
     } catch (err) {
-      console.error('Error fetching conversations:', err);
+      console.error('Error fetching conversations:', err.message);
       res.status(500).json({ error: 'Failed to fetch conversations.' });
     }
   }
 );
 
-// POST /api/chat/conversations - Create a new conversation
 router.post(
   '/conversations',
   requireAuth,
   validateBody({
     title: { type: 'string', maxLength: 200 }
   }),
-  (req, res) => {
+  async (req, res) => {
+    if (!isMongoConnected()) {
+      return res.status(503).json({ error: 'Database temporarily unavailable.' });
+    }
     try {
       const { title } = req.body;
-      const conversation = db.createConversation(req.user.id, title || 'New Chat');
-      res.status(201).json({ conversation });
+      const doc = await ConversationRepo.create(req.user.id, { title: title || 'New Chat' });
+      res.status(201).json({
+        conversation: {
+          ...formatConversationSummary(doc),
+          messages: []
+        }
+      });
     } catch (err) {
-      console.error('Error creating conversation:', err);
+      console.error('Error creating conversation:', err.message);
       res.status(500).json({ error: 'Failed to create conversation.' });
     }
   }
 );
 
-// GET /api/chat/conversations/:id - Get a specific conversation
-router.get('/conversations/:id', requireAuth, (req, res) => {
+router.get('/conversations/:id', requireAuth, async (req, res) => {
   try {
-    const conversation = db.getConversationById(req.params.id, req.user.id);
-    if (!conversation) {
-      return res.status(404).json({ error: 'Conversation not found.' });
+    if (isMongoConnected()) {
+      if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        return res.status(404).json({ error: 'Conversation not found.' });
+      }
+      const conv = await ConversationRepo.findByIdForUser(req.params.id, req.user.id);
+      if (!conv) {
+        return res.status(404).json({ error: 'Conversation not found.' });
+      }
+      const messages = await MessageRepo.listByConversationForUser(conv._id, req.user.id);
+      const userAtts = await AttachmentRepo.listByUser(req.user.id, { limit: 200 });
+      const attMap = new Map(userAtts.map((a) => [a._id.toString(), a]));
+
+      return res.json({
+        conversation: {
+          ...formatConversationSummary(conv),
+          messages: buildQAPairs(messages, attMap)
+        }
+      });
     }
-    res.json({ conversation });
+    if (config.jsonReadFallback) {
+      const conv = jsonReadFallback.getConversationById(req.params.id, req.user.id);
+      if (!conv) return res.status(404).json({ error: 'Conversation not found.' });
+      return res.json({ conversation: conv });
+    }
+    return res.status(503).json({ error: 'Database temporarily unavailable.' });
   } catch (err) {
-    console.error('Error fetching conversation:', err);
+    console.error('Error fetching conversation:', err.message);
     res.status(500).json({ error: 'Failed to fetch conversation.' });
   }
 });
 
-// POST /api/chat/conversations/:id/messages - Add Q&A message to conversation
 router.post(
   '/conversations/:id/messages',
   uploadBodyParser,
@@ -469,27 +561,94 @@ router.post(
     answer: { type: 'string', maxLength: 100000 },
     attachments: { type: 'array', maxItems: 10 }
   }),
-  (req, res) => {
+  async (req, res) => {
+    if (!isMongoConnected()) {
+      return res.status(503).json({ error: 'Database temporarily unavailable.' });
+    }
     try {
       const { question, answer, attachments } = req.body;
       if (!question && (!attachments || attachments.length === 0)) {
         return res.status(400).json({ error: 'Question or attachment is required.' });
       }
 
-      const result = db.addMessageToConversation(req.params.id, req.user.id, {
-        question: question || '',
-        answer: answer || '',
-        attachments: attachments || []
+      if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        return res.status(404).json({ error: 'Conversation not found.' });
+      }
+
+      const conv = await ConversationRepo.findByIdForUser(req.params.id, req.user.id);
+      if (!conv) {
+        return res.status(404).json({ error: 'Conversation not found.' });
+      }
+
+      const savedAttachments = [];
+      if (Array.isArray(attachments) && attachments.length > 0) {
+        for (const att of attachments) {
+          const buffer = decodeAttachmentBuffer(att.data);
+          const createdAtt = await AttachmentRepo.uploadAndCreate({
+            userId: req.user.id,
+            name: att.name || 'attachment',
+            mimeType: att.mimeType || att.type || 'application/octet-stream',
+            buffer,
+            extractedText: att.text || ''
+          });
+          savedAttachments.push(createdAtt);
+        }
+      }
+
+      const userMsg = await MessageRepo.create({
+        conversationId: conv._id,
+        userId: req.user.id,
+        role: 'user',
+        content: question || '',
+        attachmentIds: savedAttachments.map((a) => a._id)
       });
-      res.status(201).json(result);
+
+      let incCount = 1;
+      if (answer) {
+        await MessageRepo.create({
+          conversationId: conv._id,
+          userId: req.user.id,
+          role: 'assistant',
+          content: answer
+        });
+        incCount = 2;
+      }
+
+      if ((conv.title === 'New Chat' || !conv.title) && question) {
+        const autoTitle = question.length > 30 ? question.substring(0, 30) + '...' : question;
+        await ConversationRepo.renameForUser(conv._id, req.user.id, autoTitle);
+      }
+
+      const updatedConv = await ConversationRepo.touchOnNewMessage(conv._id, req.user.id, incCount);
+      const allMsgs = await MessageRepo.listByConversationForUser(conv._id, req.user.id);
+      const attMap = new Map(savedAttachments.map((a) => [a._id.toString(), a]));
+      const qaPairs = buildQAPairs(allMsgs, attMap);
+
+      res.status(201).json({
+        conversation: {
+          ...formatConversationSummary(updatedConv || conv),
+          messages: qaPairs
+        },
+        message: {
+          id: userMsg._id.toString(),
+          question: question || '',
+          answer: answer || '',
+          attachments: savedAttachments.map((a) => ({
+            id: a._id.toString(),
+            name: a.name,
+            mimeType: a.mimeType,
+            size: a.size
+          })),
+          timestamp: userMsg.createdAt
+        }
+      });
     } catch (err) {
-      console.error('Error saving message:', err);
+      console.error('Error saving message:', err.message);
       res.status(500).json({ error: 'Failed to save message to conversation.' });
     }
   }
 );
 
-// PATCH /api/chat/conversations/:id - Rename conversation
 router.patch(
   '/conversations/:id',
   requireAuth,
@@ -502,68 +661,79 @@ router.patch(
       requiredMessage: 'New conversation title is required.'
     }
   }),
-  (req, res) => {
+  async (req, res) => {
+    if (!isMongoConnected()) {
+      return res.status(503).json({ error: 'Database temporarily unavailable.' });
+    }
     try {
-      const { title } = req.body;
-      const updated = db.renameConversation(req.params.id, req.user.id, title);
+      if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        return res.status(404).json({ error: 'Conversation not found.' });
+      }
+      const updated = await ConversationRepo.renameForUser(req.params.id, req.user.id, req.body.title);
       if (!updated) {
         return res.status(404).json({ error: 'Conversation not found.' });
       }
 
-      res.json({ message: 'Conversation renamed successfully.', conversation: updated });
+      res.json({
+        message: 'Conversation renamed successfully.',
+        conversation: formatConversationSummary(updated)
+      });
     } catch (err) {
-      console.error('Error renaming conversation:', err);
+      console.error('Error renaming conversation:', err.message);
       res.status(500).json({ error: 'Failed to rename conversation.' });
     }
   }
 );
 
-// DELETE /api/chat/conversations/:id - Delete single conversation
-router.delete('/conversations/:id', requireAuth, (req, res) => {
+router.delete('/conversations/:id', requireAuth, async (req, res) => {
+  if (!isMongoConnected()) {
+    return res.status(503).json({ error: 'Database temporarily unavailable.' });
+  }
   try {
-    const deleted = db.deleteConversation(req.params.id, req.user.id);
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(404).json({ error: 'Conversation not found.' });
+    }
+    const deleted = await ConversationRepo.deleteForUser(req.params.id, req.user.id);
     if (!deleted) {
       return res.status(404).json({ error: 'Conversation not found.' });
     }
-
+    await MessageRepo.deleteByConversationForUser(req.params.id, req.user.id);
     res.json({ message: 'Conversation deleted successfully.' });
   } catch (err) {
-    console.error('Error deleting conversation:', err);
+    console.error('Error deleting conversation:', err.message);
     res.status(500).json({ error: 'Failed to delete conversation.' });
   }
 });
 
-// DELETE /api/chat/conversations - Clear ALL conversations for user
-router.delete('/conversations', requireAuth, (req, res) => {
+router.delete('/conversations', requireAuth, async (req, res) => {
+  if (!isMongoConnected()) {
+    return res.status(503).json({ error: 'Database temporarily unavailable.' });
+  }
   try {
-    db.clearAllConversationsByUser(req.user.id);
+    await MessageRepo.deleteAllForUser(req.user.id);
+    await ConversationRepo.deleteAllForUser(req.user.id);
     res.json({ message: 'All conversations cleared successfully.' });
   } catch (err) {
-    console.error('Error clearing all conversations:', err);
+    console.error('Error clearing all conversations:', err.message);
     res.status(500).json({ error: 'Failed to clear conversations.' });
   }
 });
 
-// --- Legacy / Backwards Compatible Endpoints ---
+// --- Legacy / Backwards Compatible Endpoints (read-only over MongoDB) ---
 
-// GET /api/chat/history - Get legacy flat chat history
-router.get('/history', requireAuth, (req, res) => {
-  const history = db.getChatHistory(req.user.id);
-  res.json({ history });
-});
-
-// POST /api/chat/history - Save legacy flat chat history
-router.post(
-  '/history',
-  requireAuth,
-  validateBody({
-    messages: { type: 'array', required: true, maxItems: 500, requiredMessage: 'Messages must be an array.' }
-  }),
-  (req, res) => {
-    const { messages } = req.body;
-    const saved = db.saveChatHistory(req.user.id, messages);
-    res.json({ message: 'History saved successfully.', history: saved });
+router.get('/history', requireAuth, async (req, res) => {
+  if (!isMongoConnected()) {
+    return res.json({ history: [] });
   }
-);
+  const convs = await ConversationRepo.listByUser(req.user.id, { limit: 1 });
+  if (convs.length === 0) return res.json({ history: [] });
+  const msgs = await MessageRepo.listByConversationForUser(convs[0]._id, req.user.id);
+  const flat = msgs.map((m) => ({
+    id: m._id.toString(),
+    sender: m.role === 'user' ? 'user' : 'robot',
+    message: m.content
+  }));
+  res.json({ history: flat });
+});
 
 export default router;

@@ -37,7 +37,7 @@ describe('Phase 1D MongoDB Models, Repositories & Startup Readiness (Real Epheme
 
   before(async () => {
     mongo = await startEphemeralMongo();
-    srv = await createTestAppServer();
+    srv = await createTestAppServer({ connectMongo: false });
   });
 
   after(async () => {

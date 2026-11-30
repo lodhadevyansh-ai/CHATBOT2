@@ -2,8 +2,10 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
-import { db } from '../db.js';
 import { config } from '../config/index.js';
+import { isMongoConnected } from '../db/mongo.js';
+import { UserRepo, PasswordResetTokenRepo, DuplicateKeyError } from '../repositories/index.js';
+import { AccountDeletionService } from '../services/accountDeletionService.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { authLimiter, passwordResetLimiter } from '../middleware/rateLimit.js';
 import { validateBody } from '../middleware/validate.js';
@@ -27,11 +29,12 @@ function timingSafeHexEqual(hexA, hexB) {
 }
 
 function signSessionToken(user) {
+  const id = user._id ? user._id.toString() : user.id;
   const tokenVersion = Number.isInteger(user.tokenVersion) ? user.tokenVersion : 0;
   const role = user.role || (config.adminEmails.includes(String(user.email || '').toLowerCase()) ? 'admin' : 'user');
   return jwt.sign(
     {
-      id: user.id,
+      id,
       username: user.username,
       email: user.email,
       role,
@@ -43,13 +46,22 @@ function signSessionToken(user) {
 }
 
 function toPublicUser(user) {
+  const id = user._id ? user._id.toString() : user.id;
   const role = user.role || (config.adminEmails.includes(String(user.email || '').toLowerCase()) ? 'admin' : 'user');
   return {
-    id: user.id,
+    id,
     username: user.username,
     email: user.email,
     role
   };
+}
+
+function ensureDatabaseAvailable(res) {
+  if (!isMongoConnected()) {
+    res.status(503).json({ error: 'Database temporarily unavailable. Please try again later.' });
+    return false;
+  }
+  return true;
 }
 
 // POST /api/auth/signup
@@ -85,33 +97,22 @@ router.post(
     }
   }),
   async (req, res) => {
+    if (!ensureDatabaseAvailable(res)) return;
     try {
       const { username, email, password } = req.body;
       const normalizedEmail = email.trim().toLowerCase();
-
-      if (db.findUserByEmail(normalizedEmail)) {
-        return res.status(400).json({ error: 'An account with this email already exists.' });
-      }
-
-      if (db.findUserByUsername(username)) {
-        return res.status(400).json({ error: 'Username is already taken.' });
-      }
 
       const saltRounds = 10;
       const passwordHash = await bcrypt.hash(password, saltRounds);
       const role = config.adminEmails.includes(normalizedEmail) ? 'admin' : 'user';
 
-      const newUser = {
-        id: crypto.randomUUID(),
+      const newUser = await UserRepo.create({
         username: username.trim(),
         email: normalizedEmail,
         passwordHash,
-        role,
-        tokenVersion: 0,
-        createdAt: new Date().toISOString()
-      };
+        role
+      });
 
-      db.createUser(newUser);
       analyticsService.trackSignup(newUser);
 
       const token = signSessionToken(newUser);
@@ -122,7 +123,10 @@ router.post(
         user: toPublicUser(newUser)
       });
     } catch (err) {
-      console.error('Signup error:', err);
+      if (err instanceof DuplicateKeyError) {
+        return res.status(400).json({ error: err.message });
+      }
+      console.error('Signup error:', err.message);
       res.status(500).json({ error: 'Server error during signup. Please try again.' });
     }
   }
@@ -148,9 +152,10 @@ router.post(
     }
   }),
   async (req, res) => {
+    if (!ensureDatabaseAvailable(res)) return;
     try {
       const { loginIdentifier, password } = req.body;
-      const user = db.findUserByEmail(loginIdentifier) || db.findUserByUsername(loginIdentifier);
+      const user = await UserRepo.findByLoginIdentifier(loginIdentifier);
 
       if (!user || !user.passwordHash) {
         return res.status(401).json({ error: 'Invalid credentials.' });
@@ -161,6 +166,7 @@ router.post(
         return res.status(401).json({ error: 'Invalid credentials.' });
       }
 
+      await UserRepo.updateLastLogin(user._id);
       const token = signSessionToken(user);
 
       res.json({
@@ -169,7 +175,7 @@ router.post(
         user: toPublicUser(user)
       });
     } catch (err) {
-      console.error('Login error:', err);
+      console.error('Login error:', err.message);
       res.status(500).json({ error: 'Server error during login. Please try again.' });
     }
   }
@@ -188,17 +194,18 @@ router.get('/me', requireAuth, (req, res) => {
 });
 
 // POST /api/auth/logout - Revoke active tokens by incrementing tokenVersion
-router.post('/logout', requireAuth, (req, res) => {
+router.post('/logout', requireAuth, async (req, res) => {
+  if (!ensureDatabaseAvailable(res)) return;
   try {
-    db.incrementTokenVersion(req.user.id);
+    await UserRepo.incrementTokenVersion(req.user.id);
     res.json({ message: 'Logged out successfully.' });
   } catch (err) {
-    console.error('Logout error:', err);
+    console.error('Logout error:', err.message);
     res.status(500).json({ error: 'Server error during logout.' });
   }
 });
 
-// POST /api/auth/forgot-password - Generate hashed reset code and deliver via mailer (never returned in HTTP response)
+// POST /api/auth/forgot-password - Generate hashed reset code and deliver via mailer
 router.post(
   '/forgot-password',
   passwordResetLimiter,
@@ -212,16 +219,22 @@ router.post(
     }
   }),
   async (req, res) => {
+    if (!ensureDatabaseAvailable(res)) return;
     try {
       const identifier = req.body.emailOrUsername.trim();
-      const user = db.findUserByEmail(identifier) || db.findUserByUsername(identifier);
+      const user = await UserRepo.findByLoginIdentifier(identifier);
 
       if (user) {
         const resetCode = String(crypto.randomInt(100000, 1000000));
         const resetHash = hashResetCode(resetCode);
-        const expiresAt = new Date(Date.now() + config.security.passwordResetTtlMs).toISOString();
+        const expiresAt = new Date(Date.now() + config.security.passwordResetTtlMs);
 
-        db.setResetToken(user.id, resetHash, expiresAt);
+        await PasswordResetTokenRepo.deleteAllForUser(user._id);
+        await PasswordResetTokenRepo.create({
+          userId: user._id,
+          tokenHash: resetHash,
+          expiresAt
+        });
 
         await sendPasswordResetEmail({
           to: user.email,
@@ -231,12 +244,11 @@ router.post(
         });
       }
 
-      // Generic response prevents account enumeration and never leaks the reset code
       res.json({
         message: 'If an account matches that email or username, a verification code has been sent.'
       });
     } catch (err) {
-      console.error('Forgot password error:', err);
+      console.error('Forgot password error:', err.message);
       res.status(500).json({ error: 'Server error while processing password reset request.' });
     }
   }
@@ -272,32 +284,31 @@ router.post(
     }
   }),
   async (req, res) => {
+    if (!ensureDatabaseAvailable(res)) return;
     try {
       const { emailOrUsername, resetToken, newPassword } = req.body;
       const identifier = emailOrUsername.trim();
-      const user = db.findUserByEmail(identifier) || db.findUserByUsername(identifier);
+      const user = await UserRepo.findByLoginIdentifier(identifier);
 
-      if (!user || !user.resetTokenHash || !user.resetTokenExpiresAt) {
+      if (!user) {
         return res.status(400).json({ error: 'Invalid or expired verification code.' });
       }
 
-      const now = new Date().toISOString();
-      if (user.resetTokenExpiresAt <= now) {
-        db.clearResetToken(user.id);
-        return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
+      const activeToken = await PasswordResetTokenRepo.findActiveByUserId(user._id);
+      if (!activeToken) {
+        return res.status(400).json({ error: 'Invalid or expired verification code.' });
       }
 
-      const currentAttempts = Number.isInteger(user.resetTokenAttempts) ? user.resetTokenAttempts : 0;
-      if (currentAttempts >= config.security.passwordResetMaxAttempts) {
-        db.clearResetToken(user.id);
+      if (activeToken.attempts >= config.security.passwordResetMaxAttempts) {
+        await PasswordResetTokenRepo.markUsed(activeToken._id);
         return res.status(429).json({ error: 'Too many invalid attempts. Please request a new verification code.' });
       }
 
       const providedHash = hashResetCode(resetToken);
-      if (!timingSafeHexEqual(user.resetTokenHash, providedHash)) {
-        const updatedAttempts = db.incrementResetAttempts(user.id);
-        if (updatedAttempts >= config.security.passwordResetMaxAttempts) {
-          db.clearResetToken(user.id);
+      if (!timingSafeHexEqual(activeToken.tokenHash, providedHash)) {
+        const updated = await PasswordResetTokenRepo.incrementAttempts(activeToken._id);
+        if (updated && updated.attempts >= config.security.passwordResetMaxAttempts) {
+          await PasswordResetTokenRepo.markUsed(activeToken._id);
           return res.status(429).json({ error: 'Too many invalid attempts. Please request a new verification code.' });
         }
         return res.status(400).json({ error: 'Invalid or expired verification code.' });
@@ -306,20 +317,21 @@ router.post(
       const saltRounds = 10;
       const newPasswordHash = await bcrypt.hash(newPassword, saltRounds);
 
-      const success = db.updateUserPassword(user.id, newPasswordHash);
-      if (!success) {
+      await PasswordResetTokenRepo.markUsed(activeToken._id);
+      const updatedUser = await UserRepo.updatePassword(user._id, newPasswordHash);
+      if (!updatedUser) {
         return res.status(500).json({ error: 'Failed to update user password.' });
       }
 
       res.json({ message: 'Password reset successfully! You can now log in with your new password.' });
     } catch (err) {
-      console.error('Reset password error:', err);
+      console.error('Reset password error:', err.message);
       res.status(500).json({ error: 'Server error during password reset.' });
     }
   }
 );
 
-// DELETE /api/auth/delete-account
+// DELETE /api/auth/delete-account - Cascading deletion via AccountDeletionService (Task 1E.3)
 router.delete(
   '/delete-account',
   requireAuth,
@@ -332,9 +344,10 @@ router.delete(
     }
   }),
   async (req, res) => {
+    if (!ensureDatabaseAvailable(res)) return;
     try {
       const { password } = req.body;
-      const user = db.findUserById(req.user.id);
+      const user = await UserRepo.findById(req.user.id);
       if (!user) {
         return res.status(404).json({ error: 'User account not found.' });
       }
@@ -344,14 +357,14 @@ router.delete(
         return res.status(400).json({ error: 'Incorrect password. Account deletion canceled.' });
       }
 
-      const deleted = db.deleteUser(req.user.id);
-      if (!deleted) {
+      const result = await AccountDeletionService.deleteAccount(user._id);
+      if (!result.deleted) {
         return res.status(500).json({ error: 'Failed to delete user account. Please try again.' });
       }
 
       res.json({ message: 'Your account and chat history have been permanently deleted.' });
     } catch (err) {
-      console.error('Delete account error:', err);
+      console.error('Delete account error:', err.message);
       res.status(500).json({ error: 'Server error during account deletion. Please try again.' });
     }
   }

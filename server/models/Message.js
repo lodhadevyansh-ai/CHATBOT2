@@ -51,6 +51,10 @@ const messageSchema = new mongoose.Schema(
     usage: {
       type: messageUsageSchema,
       default: () => ({ prompt: 0, completion: 0 })
+    },
+    legacyId: {
+      type: String,
+      default: undefined
     }
   },
   {
@@ -61,6 +65,7 @@ const messageSchema = new mongoose.Schema(
 messageSchema.index({ conversationId: 1, createdAt: 1 });
 messageSchema.index({ userId: 1, createdAt: -1 });
 messageSchema.index({ content: 'text' });
+messageSchema.index({ legacyId: 1 }, { unique: true, sparse: true });
 
 const Message = mongoose.models.Message || mongoose.model('Message', messageSchema);
 

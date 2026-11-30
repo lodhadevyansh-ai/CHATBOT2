@@ -20,7 +20,15 @@ export const UserRepo = {
 
   async findById(id) {
     if (!id) return null;
+    if (typeof id === 'string' && !/^[a-fA-F0-9]{24}$/.test(id)) {
+      return User.findOne({ legacyId: id }).lean();
+    }
     return User.findById(id).lean();
+  },
+
+  async findByLegacyId(legacyId) {
+    if (typeof legacyId !== 'string' || !legacyId.trim()) return null;
+    return User.findOne({ legacyId: legacyId.trim() }).lean();
   },
 
   async findByEmail(email) {

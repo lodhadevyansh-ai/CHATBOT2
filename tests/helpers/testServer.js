@@ -7,9 +7,12 @@ import { config } from '../../server/config/index.js';
 import { securityHeaders } from '../../server/middleware/securityHeaders.js';
 import { errorHandler } from '../../server/middleware/errorHandler.js';
 import { setupSocketIO } from '../../server/socket/index.js';
-import { getReadinessStatus } from '../../server/db/mongo.js';
+import { connectDB, isMongoConnected, getReadinessStatus } from '../../server/db/mongo.js';
 
-export async function createTestAppServer({ withSocket = false, socketOptions = {} } = {}) {
+export async function createTestAppServer({ withSocket = false, socketOptions = {}, connectMongo = true } = {}) {
+  if (connectMongo && !isMongoConnected()) {
+    await connectDB({ uri: config.mongoUri, startupPolicy: 'fail-fast', serverSelectionTimeoutMS: 3000 });
+  }
   const app = express();
   app.disable('x-powered-by');
   app.use(securityHeaders);

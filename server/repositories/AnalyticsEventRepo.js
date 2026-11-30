@@ -40,6 +40,12 @@ export const AnalyticsEventRepo = {
     return AnalyticsEvent.find(filter).sort({ createdAt: -1 }).limit(limit).lean();
   },
 
+  async deleteAllForUser(userId) {
+    if (!userId) return 0;
+    const res = await AnalyticsEvent.deleteMany({ userId });
+    return res.deletedCount;
+  },
+
   async deleteAll() {
     const res = await AnalyticsEvent.deleteMany({});
     return res.deletedCount;

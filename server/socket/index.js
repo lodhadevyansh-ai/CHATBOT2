@@ -85,26 +85,30 @@ export function setupSocketIO(httpServer, options = {}) {
   };
 
   // Socket.IO handshake authentication middleware (1C.1A)
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     const rawToken = socket.handshake.auth?.token;
 
     if (rawToken !== undefined && rawToken !== null && rawToken !== '') {
       if (typeof rawToken !== 'string') {
         return next(new Error('Authentication failed: invalid token format.'));
       }
-      const result = resolveAuthenticatedUser(rawToken.trim());
-      if (!result.ok) {
-        return next(new Error(`Authentication failed: ${result.error}`));
-      }
+      try {
+        const result = await resolveAuthenticatedUser(rawToken.trim());
+        if (!result.ok) {
+          return next(new Error(`Authentication failed: ${result.error}`));
+        }
 
-      socket.data.auth = {
-        isGuest: false,
-        userId: result.user.id,
-        username: result.user.username,
-        role: result.user.role,
-        room: getUserRoom(result.user.id)
-      };
-      return next();
+        socket.data.auth = {
+          isGuest: false,
+          userId: result.user.id,
+          username: result.user.username,
+          role: result.user.role,
+          room: getUserRoom(result.user.id)
+        };
+        return next();
+      } catch {
+        return next(new Error('Authentication failed: unable to verify session.'));
+      }
     }
 
     // Guest connection: no persistent user identity, no user room
@@ -187,7 +191,7 @@ export function setupSocketIO(httpServer, options = {}) {
     });
 
     // Re-authenticate socket strictly via verified JWT (client-supplied user/userId ignored)
-    socket.on('user:authenticate', (data, ack) => {
+    socket.on('user:authenticate', async (data, ack) => {
       if (!checkThrottle('user:authenticate', ack)) return;
       const validated = validateAuthPayload(data);
       if (!validated.ok) {
@@ -196,7 +200,7 @@ export function setupSocketIO(httpServer, options = {}) {
         return;
       }
 
-      const result = resolveAuthenticatedUser(validated.token);
+      const result = await resolveAuthenticatedUser(validated.token);
       if (!result.ok) {
         socket.emit('auth:error', { error: result.error });
         if (typeof ack === 'function') ack({ ok: false, error: result.error });

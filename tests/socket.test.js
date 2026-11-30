@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { io as createClient } from 'socket.io-client';
 import { createTestAppServer } from './helpers/testServer.js';
 import { config } from '../server/config/index.js';
+import { disconnectDB } from '../server/db/mongo.js';
 import { getUserRoom } from '../server/socket/index.js';
 import { resetAllRateLimiters } from '../server/middleware/rateLimit.js';
 
@@ -74,6 +75,7 @@ describe('Phase 1C Socket.IO Hardening & Isolation Tests', () => {
 
   after(async () => {
     await srv.close();
+    await disconnectDB();
   });
 
   // --- Authentication Tests ---

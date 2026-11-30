@@ -1,6 +1,6 @@
 # CHATBOT2-MAIN – UPGRADE ROADMAP
 
-> Derived from `AUDIT.md` (Phase 0). Every task cites the audit finding it resolves (`SEC-xx`, `DB-xx`, `AI-xx`, `F-xx`, `FE-xx`, …). **Status:** Phase 0, Phase 1A, Phase 1B, Phase 1C, and Phase 1D are completed; Phase 1E and later phases have not been started.
+> Derived from `AUDIT.md` (Phase 0). Every task cites the audit finding it resolves (`SEC-xx`, `DB-xx`, `AI-xx`, `F-xx`, `FE-xx`, …). **Status:** Phase 0 and Phase 1 (1A–1E.3 complete; 1E.4 gitignore done, history purge & secret rotation awaiting manual approval/execution); Phase 2 and later phases have not been started.
 >
 > **Guiding rules (from the project brief):** keep React + Vite, Node + Express, MongoDB and the existing providers (Gemini, OpenAI, Groq, OpenRouter, DALL-E/Pollinations); no PostgreSQL, Redis, LangChain or other frameworks without a demonstrated need; improve existing services rather than rebuild; migrate incrementally and non-destructively; preserve working functionality; prioritise security, reliability, maintainability.
 
@@ -17,7 +17,7 @@ flowchart TD
   P1B["1B Auth and authorization hardening (DONE)"]
   P1C["1C Socket.IO hardening (DONE)"]
   P1D["1D MongoDB models + repositories (DONE)"]
-  P1E["1E JSON→Mongo migration + cut-over"]
+  P1E["1E JSON→Mongo migration + cut-over (DONE; 1E.4 history purge pending approval)"]
   P2["Phase 2 – AI service refactor"]
   P3["Phase 3 – Memory + RAG"]
   P4["Phase 4 – Tool calling + agents"]
@@ -104,10 +104,10 @@ Make authentication, authorization, API surface, sockets and persistence safe an
 | 1D.1 ✅ | Defined/extended all 8 Mongoose models + indexes per `AUDIT.md §10.4` (`User`, `Conversation`, `Message`, `Attachment` with GridFS bytes, `Memory`, `AnalyticsEvent`, `PasswordResetToken`, `RefreshToken`) | DB-01, 05 | P0 | 1A.3 |
 | 1D.2 ✅ | Added 8 user-scoped repositories (`server/repositories/`) + `E11000` `DuplicateKeyError` translation; unique indexes on lowercase `email`/`username`; enabled `mongoose.set('sanitizeFilter', true)` centrally | DB-05, SEC-11 | P0 | 1D.1 |
 | 1D.3 ✅ | Explicit Mongo startup policy (`fail-fast` in prod, `degraded` in dev/test); removed `getMongoStatus().uri` and URI/credential logs; added `GET /api/ready` readiness endpoint | DB-06, SEC-22 | P1 | 1D.1 |
-| 1E.1 [ ] | **Migration script**: dry-run report → backup → idempotent upsert of users, conversations→(Conversation, Message), attachments→Attachment, memories (dedupe the Mongo/JSON copies, prefer newest `updatedAt`), analytics→AnalyticsEvent (aggregate import); preserve original UUIDs as `legacyId` | DB-01/03 | P0 | 1D.2 |
-| 1E.2 [ ] | **Shadow period**: routes read/write Mongo; JSON store becomes read-only fallback behind a flag; compare counts/checksums; then remove `db.js` and JSON writes | DB-01/02/04 | P0 | 1E.1 |
-| 1E.3 [ ] | Deletion service: delete user ⇒ conversations, messages, attachments, memories, tokens, analytics linkage | SEC-19, DB-07 | P1 | 1D.2 |
-| 1E.4 [ ] | **Untrack and ignore `server/data/`**; purge history (`git filter-repo`); rotate JWT secret and force password resets for the 3 existing accounts | SEC-07, DEP-01 | P0 | 1E.2 |
+| 1E.1 ✅ | **Migration script** (`server/scripts/migrate-json-to-mongo.js`): `--dry-run`, `--execute` (backup-verified), `--verify`; idempotent upsert of users, conversations, messages, GridFS attachments, newest-`updatedAt` memories, and analytics events | DB-01/03 | P0 | 1D.2 |
+| 1E.2 ✅ | **Cut-over**: routes & services read/write MongoDB exclusively; `JSON_READ_FALLBACK` (default `false`) provides read-only fallback; removed obsolete `server/db.js` and all JSON writes | DB-01/02/04 | P0 | 1E.1 |
+| 1E.3 ✅ | **Account deletion cascade** (`server/services/accountDeletionService.js`): removes user, conversations, messages, attachments + GridFS blobs, memories, reset/refresh tokens, and user analytics (transaction + standalone fallback) | SEC-19, DB-07 | P1 | 1D.2 |
+| 1E.4 [ ] *(Partial)* | Added `server/data/` to `.gitignore` and prepared `git rm --cached`, `git filter-repo` history purge, and `JWT_SECRET` rotation procedures (`docs/PHASE_1E_REPORT.md`); **awaiting manual approval/execution** | SEC-07, DEP-01 | P0 | 1E.2 |
 | 1E.5 [ ] *(Optional)* | Scheduled `mongodump`/export script and restore doc | DB backup gap | P2 | 1E.2 |
 
 ### Priority
@@ -515,5 +515,5 @@ Final README, diagrams, screenshots/demo, resume text with verified metrics, sec
 | TS-01, TS-02 | 1A.2, 1A.4, Phase 7 |
 | DEP-01…05, DOC-01/02 | 1E.4, 7.8, 7.9, 8.2 |
 
-*End of roadmap. Phase 1A–1D are complete; Phase 1E has not been started.*
+*End of roadmap. Phase 1A–1E.3 are complete (1E.4 history purge & secret rotation pending manual approval); Phase 2 has not been started.*
 

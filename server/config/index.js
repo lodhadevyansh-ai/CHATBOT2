@@ -146,6 +146,7 @@ export function loadConfig(env = process.env) {
     rawStartupPolicy === 'fail-fast' || rawStartupPolicy === 'degraded'
       ? rawStartupPolicy
       : (nodeEnv === 'production' ? 'fail-fast' : 'degraded');
+  const jsonReadFallback = String(env.JSON_READ_FALLBACK || '').trim().toLowerCase() === 'true';
   const frontendUrl = (env.FRONTEND_URL || 'http://localhost:5173').trim();
   const corsOrigins = parseCorsOrigins(env.CORS_ORIGINS, frontendUrl);
 
@@ -204,6 +205,7 @@ export function loadConfig(env = process.env) {
     jwtExpiresIn: (env.JWT_EXPIRES_IN || '7d').trim(),
     mongoUri,
     mongoStartupPolicy,
+    jsonReadFallback,
     frontendUrl,
     corsOrigins: Object.freeze(corsOrigins),
     adminEmails: Object.freeze(adminEmails),

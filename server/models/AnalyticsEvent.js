@@ -45,6 +45,10 @@ const analyticsEventSchema = new mongoose.Schema(
       type: String,
       enum: ['ok', 'error'],
       default: 'ok'
+    },
+    legacyId: {
+      type: String,
+      default: undefined
     }
   },
   {
@@ -54,6 +58,8 @@ const analyticsEventSchema = new mongoose.Schema(
 
 analyticsEventSchema.index({ createdAt: -1 });
 analyticsEventSchema.index({ type: 1, createdAt: -1 });
+analyticsEventSchema.index({ userId: 1, createdAt: -1 });
+analyticsEventSchema.index({ legacyId: 1 }, { unique: true, sparse: true });
 
 const AnalyticsEvent =
   mongoose.models.AnalyticsEvent || mongoose.model('AnalyticsEvent', analyticsEventSchema);
