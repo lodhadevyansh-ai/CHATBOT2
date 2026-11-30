@@ -1,119 +1,101 @@
 import { MemoryRepo } from '../repositories/MemoryRepo.js';
 import { isMongoConnected } from '../db/mongo.js';
-import { db } from '../db.js';
+import { config } from '../config/index.js';
+import { jsonReadFallback } from '../db/jsonFallback.js';
 
 /**
- * Fetch all memories stored for a user (from MongoDB primary or local fallback)
+ * Fetch all memories stored for a user (MongoDB primary; optional read-only JSON fallback if configured)
  */
 export async function getUserMemories(userId) {
   if (!userId) return [];
 
   if (isMongoConnected()) {
-    try {
-      const docs = await MemoryRepo.listByUser(userId);
-      return docs.map(d => ({
-        id: d._id.toString(),
-        userId: d.userId,
-        key: d.key,
-        value: d.value,
-        category: d.category || 'fact',
-        rawText: d.rawText || '',
-        createdAt: d.createdAt,
-        updatedAt: d.updatedAt,
-        source: 'MongoDB'
-      }));
-    } catch (err) {
-      console.warn('MongoDB read failed, using local DB fallback:', err.message);
-    }
+    const docs = await MemoryRepo.listByUser(String(userId));
+    return docs.map(d => ({
+      id: d._id.toString(),
+      userId: d.userId,
+      key: d.key,
+      value: d.value,
+      category: d.category || 'fact',
+      rawText: d.rawText || '',
+      createdAt: d.createdAt,
+      updatedAt: d.updatedAt,
+      source: 'MongoDB'
+    }));
   }
 
-  // Fallback to local DB
-  const localMemories = db.getMemoriesByUser(userId);
-  return localMemories.map(m => ({
-    id: m.id || m._id,
-    userId: m.userId,
-    key: m.key,
-    value: m.value,
-    category: m.category || 'fact',
-    rawText: m.rawText || '',
-    createdAt: m.createdAt,
-    updatedAt: m.updatedAt,
-    source: 'Local DB Fallback'
-  }));
+  if (config.jsonReadFallback) {
+    const localMemories = jsonReadFallback.getMemoriesByUser(String(userId));
+    return localMemories.map(m => ({
+      id: m.id || m._id,
+      userId: m.userId,
+      key: m.key,
+      value: m.value,
+      category: m.category || 'fact',
+      rawText: m.rawText || '',
+      createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
+      source: 'JSON Read-Only Fallback'
+    }));
+  }
+
+  return [];
 }
 
 /**
- * Save or update a memory item in MongoDB & local DB fallback
+ * Save or update a memory item in MongoDB (no dual-write to JSON).
  */
 export async function saveMemory(userId, key, value, rawText = '', category = 'fact') {
   if (!userId || !key || !value) return null;
 
-  const cleanKey = String(key).trim().toLowerCase();
-  const cleanValue = String(value).trim();
-  let savedDoc = null;
-
-  if (isMongoConnected()) {
-    try {
-      savedDoc = await MemoryRepo.upsertForUser(userId, {
-        key: cleanKey,
-        value: cleanValue,
-        rawText: rawText || `User memory: ${cleanKey} = ${cleanValue}`,
-        category: category || 'fact',
-        source: 'extracted'
-      });
-    } catch (err) {
-      console.warn('Failed to upsert memory in MongoDB:', err.message);
-    }
+  if (!isMongoConnected()) {
+    throw new Error('Database unavailable: cannot save memory.');
   }
 
-  // Always keep local DB fallback in sync
-  const fallbackDoc = db.upsertMemory(userId, cleanKey, cleanValue, rawText, category);
+  const cleanKey = String(key).trim().toLowerCase();
+  const cleanValue = String(value).trim();
 
-  return savedDoc ? {
-    id: savedDoc._id.toString(),
-    userId: savedDoc.userId,
-    key: savedDoc.key,
-    value: savedDoc.value,
-    category: savedDoc.category,
-    rawText: savedDoc.rawText,
-    source: 'MongoDB'
-  } : fallbackDoc;
+  const savedDoc = await MemoryRepo.upsertForUser(String(userId), {
+    key: cleanKey,
+    value: cleanValue,
+    rawText: rawText || `User memory: ${cleanKey} = ${cleanValue}`,
+    category: category || 'fact',
+    source: 'extracted'
+  });
+
+  return savedDoc
+    ? {
+        id: savedDoc._id.toString(),
+        userId: savedDoc.userId,
+        key: savedDoc.key,
+        value: savedDoc.value,
+        category: savedDoc.category,
+        rawText: savedDoc.rawText,
+        source: 'MongoDB'
+      }
+    : null;
 }
 
 /**
- * Delete a specific memory item by ID or key
+ * Delete a specific memory item by ID or key from MongoDB (no JSON writes).
  */
 export async function deleteMemory(userId, memoryId) {
   if (!userId || !memoryId) return false;
-
-  let mongoDeleted = false;
-  if (isMongoConnected()) {
-    try {
-      mongoDeleted = await MemoryRepo.deleteByIdForUser(userId, memoryId);
-    } catch (err) {
-      console.warn('MongoDB delete failed:', err.message);
-    }
+  if (!isMongoConnected()) {
+    throw new Error('Database unavailable: cannot delete memory.');
   }
-
-  const localDeleted = db.deleteMemoryById(userId, memoryId);
-  return mongoDeleted || localDeleted;
+  return MemoryRepo.deleteByIdForUser(String(userId), memoryId);
 }
 
 /**
- * Clear all memories for a user
+ * Clear all memories for a user from MongoDB (no JSON writes).
  */
 export async function clearUserMemories(userId) {
   if (!userId) return false;
-
-  if (isMongoConnected()) {
-    try {
-      await MemoryRepo.clearForUser(userId);
-    } catch (err) {
-      console.warn('MongoDB clear memories failed:', err.message);
-    }
+  if (!isMongoConnected()) {
+    throw new Error('Database unavailable: cannot clear memories.');
   }
-
-  db.clearMemoriesByUser(userId);
+  await MemoryRepo.clearForUser(String(userId));
   return true;
 }
 

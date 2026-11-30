@@ -1,8 +1,9 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { spawnSync } from 'child_process';
+import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
+import { startEphemeralMongo } from './helpers/ephemeralMongo.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,10 +17,15 @@ const testFiles = fs
   .sort()
   .map((file) => path.join('tests', file));
 
+const mongo = await startEphemeralMongo();
+
 const env = {
   ...process.env,
   NODE_ENV: 'test',
   DATA_DIR: tempDataDir,
+  MONGODB_URI: mongo.uri,
+  MONGO_STARTUP_POLICY: 'fail-fast',
+  JSON_READ_FALLBACK: 'false',
   JWT_SECRET: 'test-only-jwt-secret-key-at-least-32-chars-0123456789',
   ADMIN_EMAILS: 'admin@example.com',
   GEMINI_API_KEY: '',
@@ -31,13 +37,18 @@ const env = {
 };
 
 try {
-  const result = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...testFiles], {
-    cwd: projectRoot,
-    env,
-    stdio: 'inherit'
+  const exitCode = await new Promise((resolve) => {
+    const child = spawn(process.execPath, ['--test', '--test-concurrency=1', ...testFiles], {
+      cwd: projectRoot,
+      env,
+      stdio: 'inherit'
+    });
+    child.on('exit', (code) => resolve(code ?? 1));
+    child.on('error', () => resolve(1));
   });
 
-  process.exitCode = result.status ?? 1;
+  process.exitCode = exitCode;
 } finally {
+  await mongo.stop();
   fs.rmSync(tempDataDir, { recursive: true, force: true });
 }

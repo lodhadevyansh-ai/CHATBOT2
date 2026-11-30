@@ -7,21 +7,25 @@ import { extractBearerToken, resolveAuthenticatedUser } from './requireAuth.js';
  * - Otherwise, never trusts req.body.userId / req.query.userId; assigns an ephemeral
  *   server-generated guest session id and marks req.isGuest = true.
  */
-export function optionalAuth(req, res, next) {
-  const token = extractBearerToken(req);
-  if (token) {
-    const result = resolveAuthenticatedUser(token);
-    if (result.ok) {
-      req.user = result.user;
-      req.isGuest = false;
-      return next();
+export async function optionalAuth(req, res, next) {
+  try {
+    const token = extractBearerToken(req);
+    if (token) {
+      const result = await resolveAuthenticatedUser(token);
+      if (result.ok) {
+        req.user = result.user;
+        req.isGuest = false;
+        return next();
+      }
     }
-  }
 
-  req.user = null;
-  req.isGuest = true;
-  req.guestId = `guest_${crypto.randomUUID()}`;
-  return next();
+    req.user = null;
+    req.isGuest = true;
+    req.guestId = `guest_${crypto.randomUUID()}`;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
 }
 
 export default optionalAuth;

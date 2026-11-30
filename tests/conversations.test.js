@@ -1,6 +1,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestAppServer } from './helpers/testServer.js';
+import { disconnectDB } from '../server/db/mongo.js';
 
 describe('Conversation Characterization Tests (/api/chat/conversations)', () => {
   let srv;
@@ -24,6 +25,7 @@ describe('Conversation Characterization Tests (/api/chat/conversations)', () => 
 
   after(async () => {
     await srv.close();
+    await disconnectDB();
   });
 
   it('requires authentication for conversation endpoints', async () => {

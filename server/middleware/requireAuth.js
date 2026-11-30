@@ -1,6 +1,8 @@
 import jwt from 'jsonwebtoken';
 import { config } from '../config/index.js';
-import { db } from '../db.js';
+import { isMongoConnected } from '../db/mongo.js';
+import { UserRepo } from '../repositories/UserRepo.js';
+import { jsonReadFallback } from '../db/jsonFallback.js';
 
 export function extractBearerToken(req) {
   const authHeader = req.headers?.authorization;
@@ -11,7 +13,7 @@ export function extractBearerToken(req) {
   return token || null;
 }
 
-export function resolveAuthenticatedUser(token) {
+export async function resolveAuthenticatedUser(token) {
   if (!token) return { ok: false, status: 401, error: 'Access token required. Please log in.' };
 
   let decoded;
@@ -25,7 +27,15 @@ export function resolveAuthenticatedUser(token) {
     return { ok: false, status: 403, error: 'Invalid or expired session token.' };
   }
 
-  const user = db.findUserById(decoded.id);
+  let user = null;
+  if (isMongoConnected()) {
+    user = await UserRepo.findById(decoded.id);
+  } else if (config.jsonReadFallback) {
+    user = jsonReadFallback.findUserById(decoded.id);
+  } else {
+    return { ok: false, status: 503, error: 'Database temporarily unavailable.' };
+  }
+
   if (!user) {
     return { ok: false, status: 401, error: 'Session is no longer valid. Please log in again.' };
   }
@@ -36,13 +46,14 @@ export function resolveAuthenticatedUser(token) {
     return { ok: false, status: 401, error: 'Session has been revoked. Please log in again.' };
   }
 
+  const normalizedId = user._id ? user._id.toString() : user.id;
   const isAdminByConfig = config.adminEmails.includes(String(user.email || '').toLowerCase());
   const role = user.role || (isAdminByConfig ? 'admin' : 'user');
 
   return {
     ok: true,
     user: {
-      id: user.id,
+      id: normalizedId,
       username: user.username,
       email: user.email,
       role,
@@ -51,15 +62,19 @@ export function resolveAuthenticatedUser(token) {
   };
 }
 
-export function requireAuth(req, res, next) {
-  const token = extractBearerToken(req);
-  const result = resolveAuthenticatedUser(token);
-  if (!result.ok) {
-    return res.status(result.status).json({ error: result.error });
+export async function requireAuth(req, res, next) {
+  try {
+    const token = extractBearerToken(req);
+    const result = await resolveAuthenticatedUser(token);
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    req.user = result.user;
+    req.isGuest = false;
+    return next();
+  } catch (err) {
+    return next(err);
   }
-  req.user = result.user;
-  req.isGuest = false;
-  return next();
 }
 
 export default requireAuth;

@@ -1,6 +1,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestAppServer } from './helpers/testServer.js';
+import { disconnectDB } from '../server/db/mongo.js';
 
 describe('Authentication Characterization Tests (/api/auth)', () => {
   let srv;
@@ -11,6 +12,7 @@ describe('Authentication Characterization Tests (/api/auth)', () => {
 
   after(async () => {
     await srv.close();
+    await disconnectDB();
   });
 
   it('rejects signup when required fields are missing', async () => {

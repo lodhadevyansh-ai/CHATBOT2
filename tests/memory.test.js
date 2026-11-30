@@ -1,5 +1,7 @@
-import { describe, it } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { config } from '../server/config/index.js';
+import { connectDB, disconnectDB, isMongoConnected } from '../server/db/mongo.js';
 import {
   extractMemoriesFromPrompt,
   getUserMemories,
@@ -7,6 +9,15 @@ import {
 } from '../server/services/memoryService.js';
 
 describe('Memory Extraction Characterization Tests (memoryService.js)', () => {
+  before(async () => {
+    if (!isMongoConnected()) {
+      await connectDB({ uri: config.mongoUri, startupPolicy: 'fail-fast' });
+    }
+  });
+
+  after(async () => {
+    await disconnectDB();
+  });
   it('extracts identity name from "My name is Alex."', async () => {
     const userId = 'mem-test-1';
     await clearUserMemories(userId);

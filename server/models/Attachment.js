@@ -41,6 +41,10 @@ const attachmentSchema = new mongoose.Schema(
     extractedText: {
       type: String,
       default: ''
+    },
+    legacyId: {
+      type: String,
+      default: undefined
     }
   },
   {
@@ -49,6 +53,7 @@ const attachmentSchema = new mongoose.Schema(
 );
 
 attachmentSchema.index({ userId: 1, createdAt: -1 });
+attachmentSchema.index({ legacyId: 1 }, { unique: true, sparse: true });
 
 const Attachment =
   mongoose.models.Attachment || mongoose.model('Attachment', attachmentSchema);

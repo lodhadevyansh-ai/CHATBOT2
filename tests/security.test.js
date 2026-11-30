@@ -1,8 +1,9 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestAppServer } from './helpers/testServer.js';
-import { db } from '../server/db.js';
+import { UserRepo, PasswordResetTokenRepo } from '../server/repositories/index.js';
 import { getSentEmails, clearSentEmails } from '../server/utils/mailer.js';
+import { disconnectDB } from '../server/db/mongo.js';
 import { resetAllRateLimiters } from '../server/middleware/rateLimit.js';
 
 describe('Phase 1B Security & Authorization Tests', () => {
@@ -45,6 +46,7 @@ describe('Phase 1B Security & Authorization Tests', () => {
 
   after(async () => {
     await srv.close();
+    await disconnectDB();
   });
 
   it('1B.1: forgot-password never leaks resetToken/email/username and stores only a hash', async () => {
@@ -67,10 +69,11 @@ describe('Phase 1B Security & Authorization Tests', () => {
     assert.equal(emails[0].to, 'seca@example.com');
     assert.match(emails[0].code, /^\d{6}$/);
 
-    const storedUser = db.findUserByEmail('seca@example.com');
+    const storedUser = await UserRepo.findByEmail('seca@example.com');
     assert.equal(storedUser.resetToken, undefined);
-    assert.ok(typeof storedUser.resetTokenHash === 'string' && storedUser.resetTokenHash.length === 64);
-    assert.notEqual(storedUser.resetTokenHash, emails[0].code);
+    const activeToken = await PasswordResetTokenRepo.findActiveByUserId(storedUser._id);
+    assert.ok(activeToken && typeof activeToken.tokenHash === 'string' && activeToken.tokenHash.length === 64);
+    assert.notEqual(activeToken.tokenHash, emails[0].code);
   });
 
   it('1B.1: reset-password enforces single-use and revokes prior sessions', async () => {

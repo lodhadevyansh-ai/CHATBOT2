@@ -32,3 +32,6 @@ dist-ssr
 backups/
 *.bak
 
+# Runtime JSON data directory (migrated to MongoDB in Phase 1E; never track user data)
+server/data/
+
