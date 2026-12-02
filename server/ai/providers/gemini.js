@@ -35,22 +35,8 @@ function formatGroundingCitations(text, groundingMetadata) {
   return text;
 }
 
-function buildGeminiContents({ system, messages = [], images = [] }) {
+function buildGeminiContents({ messages = [], images = [] }) {
   const contents = [];
-
-  if (system) {
-    contents.push(
-      { role: 'user', parts: [{ text: system }] },
-      {
-        role: 'model',
-        parts: [
-          {
-            text: 'Understood! I will follow strict current news grounding rules, verify publication dates, rely strictly on retrieved live sources, and present accurate news updates.'
-          }
-        ]
-      }
-    );
-  }
 
   const normalizedMessages = Array.isArray(messages) ? messages : [];
   normalizedMessages.forEach((msg, index) => {
@@ -119,11 +105,17 @@ export function createGeminiProvider({
         throw createProviderError('gemini', 'Request was aborted before execution.', { code: 'ABORTED' });
       }
 
-      const contents = buildGeminiContents({ system, messages, images });
+      const contents = buildGeminiContents({ messages, images });
       const enableGrounding =
         Array.isArray(tools) &&
         tools.some((t) => t && typeof t === 'object' && Object.prototype.hasOwnProperty.call(t, 'googleSearch'));
-      const sdkConfig = enableGrounding ? { tools: [{ googleSearch: {} }] } : {};
+      const sdkConfig = {};
+      if (system && typeof system === 'string' && system.trim()) {
+        sdkConfig.systemInstruction = system;
+      }
+      if (enableGrounding) {
+        sdkConfig.tools = [{ googleSearch: {} }];
+      }
 
       let lastError = null;
       let authFailed = false;
@@ -194,6 +186,9 @@ export function createGeminiProvider({
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${restFallbackModel}:generateContent?key=${apiKey}`;
         const payload = { contents };
+        if (system && typeof system === 'string' && system.trim()) {
+          payload.systemInstruction = { parts: [{ text: system }] };
+        }
         if (enableGrounding) {
           payload.tools = [{ googleSearch: {} }];
         }
