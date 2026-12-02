@@ -480,36 +480,159 @@ export async function runMigration({
       };
     }
 
-    // mode === 'verify'
+    // mode === 'verify' (strictly read-only, record-level verification)
     const targetCounts = await getTargetCounts();
     const diffs = [];
 
-    // Check every valid user exists
+    // 1. Verify every valid user exists and build legacyId -> ObjectId map
+    const verifyUserIdMap = new Map();
     for (const u of validUsers) {
-      const found = await User.findOne({ $or: [{ legacyId: u.legacyId }, { email: u.email }] }).lean();
-      if (!found) {
+      const matches = await User.find({ $or: [{ legacyId: u.legacyId }, { email: u.email }] }).lean();
+      if (matches.length === 0) {
         diffs.push({ type: 'missing_user', legacyId: u.legacyId });
+        continue;
       }
+      if (matches.length > 1) {
+        diffs.push({ type: 'duplicate_user', legacyId: u.legacyId, count: matches.length });
+      }
+      const found = matches[0];
+      if (found.username !== u.username) {
+        diffs.push({ type: 'user_username_mismatch', legacyId: u.legacyId });
+      }
+      verifyUserIdMap.set(u.legacyId, found._id);
     }
 
-    // Check every valid conversation & its messages/attachments exist
+    // 2. Verify every valid conversation: existence, ownership, per-message existence/order, and GridFS attachment checksums
+    const gridFsBucket = mongoose.connection.db
+      ? new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'attachments' })
+      : null;
+
+    const readGridFsSha256 = async (storageRef) => {
+      if (!gridFsBucket) return null;
+      const hash = crypto.createHash('sha256');
+      await new Promise((resolve, reject) => {
+        gridFsBucket
+          .openDownloadStream(new mongoose.Types.ObjectId(storageRef))
+          .on('data', (chunk) => hash.update(chunk))
+          .on('error', reject)
+          .on('end', resolve);
+      });
+      return hash.digest('hex');
+    };
+
     for (const c of validConversations) {
-      const foundConv = await Conversation.findOne({ legacyId: String(c.id) }).lean();
-      if (!foundConv) {
+      const expectedOwnerId = verifyUserIdMap.get(String(c.userId));
+      const convMatches = await Conversation.find({ legacyId: String(c.id) }).lean();
+      if (convMatches.length === 0) {
         diffs.push({ type: 'missing_conversation', legacyId: String(c.id) });
         continue;
       }
-      const msgCount = await Message.countDocuments({ conversationId: foundConv._id });
-      const expectedMsgs = (c.messages || []).reduce(
-        (acc, m) => acc + (m?.question ? 1 : 0) + (m?.answer ? 1 : 0),
-        0
-      );
-      if (msgCount < expectedMsgs) {
-        diffs.push({ type: 'message_count_mismatch', legacyId: String(c.id), expected: expectedMsgs, actual: msgCount });
+      if (convMatches.length > 1) {
+        diffs.push({ type: 'duplicate_conversation', legacyId: String(c.id), count: convMatches.length });
+      }
+      const foundConv = convMatches[0];
+      if (expectedOwnerId && foundConv.userId.toString() !== expectedOwnerId.toString()) {
+        diffs.push({
+          type: 'conversation_owner_mismatch',
+          legacyId: String(c.id),
+          expectedUserId: expectedOwnerId.toString(),
+          actualUserId: foundConv.userId.toString()
+        });
+      }
+
+      const msgs = Array.isArray(c.messages) ? c.messages : [];
+      const expectedOrderedLegacyIds = [];
+
+      for (let mIdx = 0; mIdx < msgs.length; mIdx++) {
+        const m = msgs[mIdx];
+        const msgKeyBase = `${c.id}:${m.id || mIdx}`;
+        const atts = Array.isArray(m.attachments) ? m.attachments : [];
+
+        // Record-level attachment & GridFS checksum verification
+        for (let aIdx = 0; aIdx < atts.length; aIdx++) {
+          const att = atts[aIdx];
+          const attLegacyId = `${msgKeyBase}:att:${aIdx}`;
+          const attMatches = await Attachment.find({ legacyId: attLegacyId }).lean();
+          if (attMatches.length === 0) {
+            diffs.push({ type: 'missing_attachment', legacyId: attLegacyId });
+            continue;
+          }
+          if (attMatches.length > 1) {
+            diffs.push({ type: 'duplicate_attachment', legacyId: attLegacyId, count: attMatches.length });
+          }
+          const foundAtt = attMatches[0];
+          if (expectedOwnerId && foundAtt.userId.toString() !== expectedOwnerId.toString()) {
+            diffs.push({ type: 'attachment_owner_mismatch', legacyId: attLegacyId });
+          }
+          const sourceBuf = decodeAttachmentData(att.data);
+          if (sourceBuf && gridFsBucket) {
+            try {
+              const actualSha = await readGridFsSha256(foundAtt.storageRef);
+              const expectedSha = crypto.createHash('sha256').update(sourceBuf).digest('hex');
+              if (actualSha !== expectedSha) {
+                diffs.push({ type: 'attachment_checksum_mismatch', legacyId: attLegacyId });
+              }
+            } catch {
+              diffs.push({
+                type: 'missing_gridfs_blob',
+                legacyId: attLegacyId,
+                storageRef: foundAtt.storageRef
+              });
+            }
+          }
+        }
+
+        if (m.question !== undefined && m.question !== null && (m.question !== '' || atts.length > 0)) {
+          expectedOrderedLegacyIds.push({ legacyId: `${msgKeyBase}:q`, role: 'user' });
+        }
+        if (m.answer !== undefined && m.answer !== null && m.answer !== '') {
+          expectedOrderedLegacyIds.push({ legacyId: `${msgKeyBase}:a`, role: 'assistant' });
+        }
+      }
+
+      const convMessages = await Message.find({ conversationId: foundConv._id })
+        .sort({ createdAt: 1, _id: 1 })
+        .lean();
+
+      const msgByLegacyId = new Map();
+      for (const cm of convMessages) {
+        if (!cm.legacyId) continue;
+        const arr = msgByLegacyId.get(cm.legacyId) || [];
+        arr.push(cm);
+        msgByLegacyId.set(cm.legacyId, arr);
+      }
+
+      for (const expected of expectedOrderedLegacyIds) {
+        const foundList = msgByLegacyId.get(expected.legacyId) || [];
+        if (foundList.length === 0) {
+          diffs.push({ type: 'missing_message', legacyId: expected.legacyId, conversationLegacyId: String(c.id) });
+        } else if (foundList.length > 1) {
+          diffs.push({ type: 'duplicate_message', legacyId: expected.legacyId, count: foundList.length });
+        } else {
+          const msgDoc = foundList[0];
+          if (msgDoc.role !== expected.role) {
+            diffs.push({ type: 'message_role_mismatch', legacyId: expected.legacyId });
+          }
+          if (expectedOwnerId && msgDoc.userId.toString() !== expectedOwnerId.toString()) {
+            diffs.push({ type: 'message_owner_mismatch', legacyId: expected.legacyId });
+          }
+        }
+      }
+
+      // Verify migrated message ordering matches source order
+      const actualMigratedOrder = convMessages
+        .filter((cm) => cm.legacyId && expectedOrderedLegacyIds.some((e) => e.legacyId === cm.legacyId))
+        .map((cm) => cm.legacyId);
+      const expectedOrderIds = expectedOrderedLegacyIds.map((e) => e.legacyId);
+      if (
+        actualMigratedOrder.length === expectedOrderIds.length &&
+        actualMigratedOrder.some((id, idx) => id !== expectedOrderIds[idx])
+      ) {
+        diffs.push({ type: 'message_order_mismatch', conversationLegacyId: String(c.id) });
       }
     }
 
-    // Verify all Attachment documents have valid GridFS blobs
+    // 3. Verify all target Attachment documents still have valid GridFS blobs
     const allAtts = await Attachment.find({}).lean();
     if (allAtts.length > 0 && mongoose.connection.db) {
       const filesCol = mongoose.connection.db.collection('attachments.files');
@@ -521,25 +644,69 @@ export async function runMigration({
       }
     }
 
-    // Check memories count >= unique valid memories
-    if (targetCounts.memories < validMemories.length) {
-      diffs.push({ type: 'memory_count_mismatch', expectedAtLeast: validMemories.length, actual: targetCounts.memories });
+    // 4. Record-level Memory verification (never rely on aggregate count >= length)
+    for (const mem of validMemories) {
+      const mappedUserId = verifyUserIdMap.has(String(mem.userId))
+        ? verifyUserIdMap.get(String(mem.userId)).toString()
+        : String(mem.userId);
+      const memUpdatedAt = parseValidDate(mem.updatedAt || mem.createdAt);
+
+      const matches = await Memory.find({ userId: mappedUserId, key: mem.key }).lean();
+      if (matches.length === 0) {
+        diffs.push({ type: 'missing_memory', userId: mappedUserId, key: mem.key });
+        continue;
+      }
+      if (matches.length > 1) {
+        diffs.push({ type: 'duplicate_memory', userId: mappedUserId, key: mem.key, count: matches.length });
+        continue;
+      }
+      const targetMem = matches[0];
+      const targetUpdatedAt = parseValidDate(targetMem.updatedAt || targetMem.createdAt, new Date(0));
+      if (targetUpdatedAt < memUpdatedAt) {
+        diffs.push({ type: 'memory_stale_target', userId: mappedUserId, key: mem.key });
+      } else if (targetUpdatedAt.getTime() === memUpdatedAt.getTime() && targetMem.value !== mem.value) {
+        diffs.push({ type: 'memory_value_mismatch', userId: mappedUserId, key: mem.key });
+      }
     }
 
-    // Check analytics events count >= migrated analytics events
-    if (targetCounts.analyticsEvents < analyticsEvents.length) {
-      diffs.push({
-        type: 'analytics_count_mismatch',
-        expectedAtLeast: analyticsEvents.length,
-        actual: targetCounts.analyticsEvents
-      });
+    // 5. Record-level AnalyticsEvent verification (never rely on aggregate count >= length)
+    const migratedAnalyticsDocs = await AnalyticsEvent.find({
+      legacyId: mongoose.trusted({ $exists: true, $ne: null })
+    }).lean();
+    const analyticsByLegacyId = new Map();
+    for (const doc of migratedAnalyticsDocs) {
+      const arr = analyticsByLegacyId.get(doc.legacyId) || [];
+      arr.push(doc);
+      analyticsByLegacyId.set(doc.legacyId, arr);
     }
+
+    for (const ev of analyticsEvents) {
+      const matches = analyticsByLegacyId.get(ev.legacyId) || [];
+      if (matches.length === 0) {
+        diffs.push({ type: 'missing_analytics_event', legacyId: ev.legacyId });
+        continue;
+      }
+      if (matches.length > 1) {
+        diffs.push({ type: 'duplicate_analytics_event', legacyId: ev.legacyId, count: matches.length });
+        continue;
+      }
+      const targetEv = matches[0];
+      if (targetEv.type !== ev.type || (targetEv.model || null) !== (ev.model || null)) {
+        diffs.push({ type: 'analytics_field_mismatch', legacyId: ev.legacyId });
+      }
+    }
+
+    const extraTargetRecords = {
+      memories: Math.max(0, targetCounts.memories - validMemories.length),
+      analyticsEvents: Math.max(0, targetCounts.analyticsEvents - analyticsEvents.length)
+    };
 
     return {
       mode: 'verify',
       verified: diffs.length === 0,
       sourceCounts: report.sourceCounts,
       targetCounts,
+      extraTargetRecords,
       diffs
     };
   } finally {
