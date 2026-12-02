@@ -1,16 +1,16 @@
 import { config } from '../config/index.js';
 import { providerRegistry } from './providerRegistry.js';
-import { createProviderError, extractErrorStatus, isAuthStatus } from './providers/base.js';
+import {
+  classifyAIError,
+  createAIError,
+  extractErrorStatus,
+  normalizeAIError
+} from './errors.js';
+import { createAttemptSignal } from '../utils/fetchWithTimeout.js';
 
 /**
- * Phase 2.4 — Model Router, Capability-Aware Routing & Simple Circuit Breaker
- *
- * Responsibilities:
- * - Respect explicit provider/model selections without silent cross-provider switching.
- * - Perform capability-aware routing (vision, search, longContext, maxContextTokens)
- *   derived strictly from trusted server/config/models.json metadata.
- * - Track per-provider health via a lightweight in-memory CLOSED / OPEN / HALF_OPEN
- *   circuit breaker (no external dependencies).
+ * Phase 2.4 & 2.5 — Model Router, Capability-Aware Routing, Simple Circuit Breaker,
+ * Per-Attempt AbortSignal.timeout & Bounded Retries with Backoff.
  */
 
 export const CIRCUIT_STATES = Object.freeze({
@@ -25,29 +25,47 @@ export const PROVIDER_ALIASES = Object.freeze({
   copilot: 'openrouter'
 });
 
-const NON_TRIPPING_CODES = new Set([
-  'AUTH_ERROR',
-  'INVALID_MODEL',
-  'INVALID_REQUEST',
-  'CAPABILITY_NOT_SUPPORTED',
-  'TOOLS_NOT_SUPPORTED',
-  'STREAMING_NOT_SUPPORTED',
-  'NOT_CONFIGURED',
-  'PROVIDER_NOT_FOUND'
-]);
+export const DEFAULT_RETRY_POLICY = Object.freeze({
+  maxRetries: 1,
+  baseBackoffMs: 100,
+  maxBackoffMs: 1000,
+  attemptTimeoutMs: 15_000
+});
 
 /**
- * Determines whether a provider failure should count toward opening the circuit breaker.
- * Auth errors (401/403) and invalid client requests do NOT trip the circuit breaker.
- * Rate limits (429), timeouts, 5xx availability errors, and malformed upstream responses DO.
+ * Determines whether a provider failure should count toward opening the circuit breaker
+ * using the canonical Phase 2.5 error taxonomy.
  */
 export function isCircuitTrippingError(err) {
-  if (!err || typeof err !== 'object') return true;
-  const status = extractErrorStatus(err);
-  if (isAuthStatus(status)) return false;
-  if (status === 400 || status === 422) return false;
-  if (err.code && NON_TRIPPING_CODES.has(err.code)) return false;
-  return true;
+  return classifyAIError(err).tripsCircuit;
+}
+
+function defaultSleep(ms, signal = null) {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      return reject(createAIError('router', 'Request aborted during retry backoff.', { code: 'ABORTED', callerAborted: true }));
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAIError('router', 'Request aborted during retry backoff.', { code: 'ABORTED', callerAborted: true }));
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+export function computeBackoffMs(attempt, { baseBackoffMs = 100, maxBackoffMs = 1000, retryAfterMs = null } = {}) {
+  if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
+    return Math.min(maxBackoffMs, retryAfterMs);
+  }
+  const exp = baseBackoffMs * (2 ** Math.max(0, attempt));
+  return Math.min(maxBackoffMs, exp);
 }
 
 /**
@@ -168,7 +186,12 @@ export function createModelRouter({
   registry = providerRegistry,
   modelConfig = config.ai.modelConfig,
   fallbackOrder = DEFAULT_FALLBACK_ORDER,
-  circuitBreaker = createCircuitBreaker()
+  circuitBreaker = createCircuitBreaker(),
+  maxRetries = DEFAULT_RETRY_POLICY.maxRetries,
+  baseBackoffMs = DEFAULT_RETRY_POLICY.baseBackoffMs,
+  maxBackoffMs = DEFAULT_RETRY_POLICY.maxBackoffMs,
+  attemptTimeoutMs = DEFAULT_RETRY_POLICY.attemptTimeoutMs,
+  sleep = defaultSleep
 } = {}) {
   // Build reverse lookup: specific model ID -> owning provider ID
   const modelToProvider = new Map();
@@ -205,7 +228,7 @@ export function createModelRouter({
       };
     }
 
-    throw createProviderError('router', `Requested model or provider "${raw}" is not supported.`, {
+    throw createAIError('router', `Requested model or provider "${raw}" is not supported.`, {
       status: 400,
       code: 'INVALID_MODEL'
     });
@@ -267,7 +290,7 @@ export function createModelRouter({
     if (target.mode === 'explicit') {
       const providerId = target.providerId;
       if (!isProviderConfigured(providerId)) {
-        throw createProviderError(providerId, `Requested provider "${providerId}" is not configured or unavailable.`, {
+        throw createAIError(providerId, `Requested provider "${providerId}" is not configured or unavailable.`, {
           status: 503,
           code: 'PROVIDER_UNAVAILABLE'
         });
@@ -275,7 +298,7 @@ export function createModelRouter({
 
       const capCheck = checkCapabilities(providerId, reqCaps);
       if (!capCheck.eligible) {
-        throw createProviderError(providerId, capCheck.reason, {
+        throw createAIError(providerId, capCheck.reason, {
           status: 400,
           code: 'CAPABILITY_NOT_SUPPORTED'
         });
@@ -283,7 +306,7 @@ export function createModelRouter({
 
       const breakerCheck = circuitBreaker.canAttempt(providerId);
       if (!breakerCheck.allowed) {
-        throw createProviderError(
+        throw createAIError(
           providerId,
           `Requested provider "${providerId}" is temporarily unavailable due to recent failures.`,
           { status: 503, code: 'CIRCUIT_OPEN' }
@@ -330,7 +353,7 @@ export function createModelRouter({
           : requiresLongContext
             ? 'long-context'
             : 'generation';
-      throw createProviderError('router', `No configured healthy provider is available for ${capabilityHint} requests.`, {
+      throw createAIError('router', `No configured healthy provider is available for ${capabilityHint} requests.`, {
         status: 503,
         code: 'NO_ELIGIBLE_PROVIDER'
       });
@@ -357,6 +380,13 @@ export function createModelRouter({
       requiresLongContext = false,
       estimatedTokens = 0
     } = {}) {
+      if (signal?.aborted) {
+        throw createAIError('router', 'Request was aborted before routing.', {
+          code: 'ABORTED',
+          callerAborted: true
+        });
+      }
+
       const hasImages = Array.isArray(images) && images.length > 0;
       const plan = selectCandidates({
         requestedModel,
@@ -366,35 +396,69 @@ export function createModelRouter({
         estimatedTokens
       });
 
+      const boundedMaxRetries = Math.max(0, Math.min(3, Number(maxRetries) || 0));
       let lastError = null;
       let firstFailedProvider = null;
 
       for (const candidate of plan.candidates) {
         const { providerId } = candidate;
-        try {
-          const result = await registry.generate(providerId, {
-            system,
-            messages,
-            images,
-            tools,
-            stream,
-            signal
-          });
-          circuitBreaker.recordSuccess(providerId);
-          return {
-            ...result,
-            fallbackFrom: firstFailedProvider
-          };
-        } catch (err) {
-          circuitBreaker.recordFailure(providerId, err);
+        let candidateError = null;
+
+        for (let attempt = 0; attempt <= boundedMaxRetries; attempt++) {
+          if (signal?.aborted) {
+            throw createAIError(providerId, 'Request was aborted by caller.', {
+              code: 'ABORTED',
+              callerAborted: true
+            });
+          }
+
+          const attemptSignal = createAttemptSignal(attemptTimeoutMs, signal);
+
+          try {
+            const result = await registry.generate(providerId, {
+              system,
+              messages,
+              images,
+              tools,
+              stream,
+              signal: attemptSignal
+            });
+            circuitBreaker.recordSuccess(providerId);
+            return {
+              ...result,
+              fallbackFrom: firstFailedProvider
+            };
+          } catch (err) {
+            const normalized = normalizeAIError(err, {
+              provider: providerId,
+              callerAborted: Boolean(signal?.aborted)
+            });
+            candidateError = normalized;
+
+            // Stop immediately if caller aborted, error is non-retryable, or retries exhausted
+            if (signal?.aborted || !normalized.retryable || attempt >= boundedMaxRetries) {
+              break;
+            }
+
+            const delayMs = computeBackoffMs(attempt, {
+              baseBackoffMs,
+              maxBackoffMs,
+              retryAfterMs: normalized.retryAfterMs
+            });
+            await sleep(delayMs, signal);
+          }
+        }
+
+        if (candidateError) {
+          circuitBreaker.recordFailure(providerId, candidateError);
           if (!firstFailedProvider) {
             firstFailedProvider = providerId;
           }
-          lastError = err;
+          lastError = candidateError;
         }
       }
 
-      throw lastError || createProviderError('router', 'All eligible AI providers failed to generate a response.');
+      throw lastError || createAIError('router', 'All eligible AI providers failed to generate a response.');
     }
   };
 }
