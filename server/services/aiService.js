@@ -1,128 +1,120 @@
 import { executeToolIfMatched } from './toolsService.js';
 import { parseAttachment } from './fileParserService.js';
-import { extractMemoriesFromPrompt, getUserMemories, formatMemoriesForContext } from './memoryService.js';
+import { extractMemoriesFromPrompt, getUserMemories } from './memoryService.js';
 import { getLanguageSystemInstruction, translateText } from './translationService.js';
 import { config } from '../config/index.js';
 import { providerRegistry } from '../ai/providerRegistry.js';
+import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWithTimeout } from '../ai/providers/base.js';
 
 /**
- * Helper to build normalized conversation messages from history + current prompt
+ * Shared provider invocation helper using centralized contextBuilder (Phase 2.3).
  */
-function buildMessagesArray(history, userContent) {
-  const messages = [];
-  if (Array.isArray(history)) {
-    history.forEach((item) => {
-      if (item.question) messages.push({ role: 'user', content: item.question });
-      if (item.answer) messages.push({ role: 'assistant', content: item.answer });
-    });
+async function invokeProviderWithContext(
+  providerId,
+  {
+    prompt = '',
+    history = [],
+    documents = [],
+    images = [],
+    memories = [],
+    languageInstruction = '',
+    searchContext = '',
+    isSearchGrounded = false,
+    tools = null
   }
-  messages.push({ role: 'user', content: userContent });
-  return messages;
+) {
+  const ctx = buildContext({
+    prompt,
+    history,
+    memories,
+    documents,
+    searchContext,
+    isSearchGrounded,
+    languageInstruction
+  });
+
+  try {
+    const result = await providerRegistry.generate(providerId, {
+      system: ctx.system,
+      messages: ctx.messages,
+      images,
+      tools
+    });
+    return result.text;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Call OpenAI adapter via providerRegistry (compatibility wrapper)
+ * Call OpenAI adapter via providerRegistry + contextBuilder (compatibility wrapper)
  */
-async function callOpenAI(prompt, history, docTexts, imageParts, memoryContext = '', searchContext = '') {
+async function callOpenAI(
+  prompt,
+  history,
+  documents,
+  imageParts,
+  memories = [],
+  searchContext = '',
+  languageInstruction = ''
+) {
   if (!config.ai.openaiApiKey) {
     console.warn('[AI] OPENAI_API_KEY is not configured or missing.');
     return null;
   }
-
-  const currentDateStr = new Date().toISOString().split('T')[0];
-  let systemPrompt = 'You are an intelligent AI assistant skilled in deep technical reasoning, document analysis, and problem-solving.';
-
-  if (searchContext) {
-    systemPrompt = `System Instruction: You are an intelligent AI chatbot equipped with real-time news retrieval capabilities.\nToday's current date is ${currentDateStr}.\n\nSTRICT CURRENT NEWS RULES:\n1. You are answering a CURRENT INFORMATION / NEWS query.\n2. Use ONLY the retrieved sources for claims about current events.\n3. Do not use your pretrained memory to invent or update current facts.\n4. Do not treat TV channel overviews, media descriptions, or old Wikipedia articles as today's breaking news.\n5. Every factual claim must be backed by the retrieved search sources with dates where available.\n6. Format your answer as a clear, natural news summary. Never output generic templates.`;
-  }
-
-  if (memoryContext) {
-    systemPrompt += `\n\n${memoryContext}`;
-  }
-
-  let userContent = prompt;
-  if (searchContext) {
-    userContent = `--- REAL-TIME RETRIEVED NEWS & SEARCH RESULTS (Current Date: ${currentDateStr}) ---\n${searchContext}\n--- END RETRIEVED SEARCH RESULTS ---\n\nUser Question: "${prompt}"\n\nPlease answer the user question using ONLY the retrieved news sources above. Provide a structured, verified news response with dates and source links. If retrieved sources are insufficient or outdated, explicitly state that live current information could not be verified.`;
-  } else if (docTexts.length > 0) {
-    userContent = `${docTexts.join('\n\n')}\n\nUser Question: ${prompt || 'Please analyze the attached file(s).'}`;
-  }
-
-  try {
-    const result = await providerRegistry.generate('openai', {
-      system: systemPrompt,
-      messages: buildMessagesArray(history, userContent),
-      images: imageParts
-    });
-    return result.text;
-  } catch {
-    return null;
-  }
+  return invokeProviderWithContext('openai', {
+    prompt,
+    history,
+    documents,
+    images: imageParts,
+    memories: Array.isArray(memories) ? memories : [],
+    languageInstruction,
+    searchContext,
+    isSearchGrounded: Boolean(searchContext)
+  });
 }
 
 /**
- * Call OpenRouter adapter via providerRegistry (compatibility wrapper)
+ * Call OpenRouter adapter via providerRegistry + contextBuilder (compatibility wrapper)
  */
-async function callOpenRouter(prompt, history, docTexts, memoryContext = '') {
+async function callOpenRouter(prompt, history, documents, memories = [], languageInstruction = '') {
   if (!config.ai.openrouterApiKey) return null;
-
-  let systemPrompt = 'You are an expert AI coding and analysis assistant.';
-  if (memoryContext) {
-    systemPrompt += `\n\n${memoryContext}`;
-  }
-
-  let userContent = prompt;
-  if (docTexts.length > 0) {
-    userContent = `${docTexts.join('\n\n')}\n\nUser Question: ${prompt || 'Please analyze the attached document(s).'}`;
-  }
-
-  try {
-    const result = await providerRegistry.generate('openrouter', {
-      system: systemPrompt,
-      messages: buildMessagesArray(history, userContent)
-    });
-    return result.text;
-  } catch {
-    return null;
-  }
+  return invokeProviderWithContext('openrouter', {
+    prompt,
+    history,
+    documents,
+    memories: Array.isArray(memories) ? memories : [],
+    languageInstruction,
+    isSearchGrounded: false
+  });
 }
 
 /**
- * Call Groq adapter via providerRegistry (compatibility wrapper)
+ * Call Groq adapter via providerRegistry + contextBuilder (compatibility wrapper)
  */
-async function callGroq(prompt, history, docTexts, imageParts, memoryContext = '', searchContext = '') {
+async function callGroq(
+  prompt,
+  history,
+  documents,
+  imageParts,
+  memories = [],
+  searchContext = '',
+  languageInstruction = ''
+) {
   if (!config.ai.groqApiKey) {
     console.warn('[AI GROQ] GROQ_API_KEY is not configured or missing.');
     return null;
   }
-
-  const currentDateStr = new Date().toISOString().split('T')[0];
-  let systemPrompt = 'You are an intelligent AI assistant skilled in deep technical reasoning, document analysis, and problem-solving.';
-
-  if (searchContext) {
-    systemPrompt = `System Instruction: You are an intelligent AI chatbot equipped with real-time news retrieval capabilities.\nToday's current date is ${currentDateStr}.\n\nSTRICT CURRENT NEWS RULES:\n1. You are answering a CURRENT INFORMATION / NEWS query.\n2. Use ONLY the retrieved sources for claims about current events.\n3. Do not use your pretrained memory to invent or update current facts.\n4. Do not treat TV channel overviews, media descriptions, or old Wikipedia articles as today's breaking news.\n5. Every factual claim must be backed by the retrieved search sources with dates where available.\n6. Format your answer as a clear, natural news summary. Never output generic templates.`;
-  }
-
-  if (memoryContext) {
-    systemPrompt += `\n\n${memoryContext}`;
-  }
-
-  let userContent = prompt;
-  if (searchContext) {
-    userContent = `--- REAL-TIME RETRIEVED NEWS & SEARCH RESULTS (Current Date: ${currentDateStr}) ---\n${searchContext}\n--- END RETRIEVED SEARCH RESULTS ---\n\nUser Question: "${prompt}"\n\nPlease answer the user question using ONLY the retrieved news sources above. Provide a structured, verified news response with dates and source links. If retrieved sources are insufficient or outdated, explicitly state that live current information could not be verified.`;
-  } else if (docTexts.length > 0) {
-    userContent = `${docTexts.join('\n\n')}\n\nUser Question: ${prompt || 'Please analyze the attached file(s).'}`;
-  }
-
-  try {
-    const result = await providerRegistry.generate('groq', {
-      system: systemPrompt,
-      messages: buildMessagesArray(history, userContent)
-    });
-    return result.text;
-  } catch {
-    return null;
-  }
+  return invokeProviderWithContext('groq', {
+    prompt,
+    history,
+    documents,
+    memories: Array.isArray(memories) ? memories : [],
+    languageInstruction,
+    searchContext,
+    isSearchGrounded: Boolean(searchContext)
+  });
 }
 
 /**
@@ -339,39 +331,34 @@ export function generateNewsSearchQuery(prompt, history = []) {
 }
 
 /**
- * Call Google Gemini adapter via providerRegistry (compatibility wrapper)
+ * Call Google Gemini adapter via providerRegistry + contextBuilder (compatibility wrapper)
  */
-async function callGemini(prompt, history, docTexts, imageParts, memoryContext = '', enableGrounding = false, searchContext = '') {
+async function callGemini(
+  prompt,
+  history,
+  documents,
+  imageParts,
+  memories = [],
+  enableGrounding = false,
+  searchContext = '',
+  languageInstruction = ''
+) {
   if (!config.ai.geminiApiKey) {
     console.warn('[AI GEMINI RESULT] success: false, error: "NO_VALID_GEMINI_API_KEY"');
     return null;
   }
 
-  const currentDateStr = new Date().toISOString().split('T')[0];
-  let systemText = `System Instruction: You are an intelligent AI chatbot equipped with real-time news retrieval capabilities.\nToday's current date is ${currentDateStr}.\n\nSTRICT CURRENT NEWS RULES:\n1. You are answering a CURRENT INFORMATION / NEWS query.\n2. Use ONLY the retrieved sources for claims about current events.\n3. Do not use your pretrained memory to invent or update current facts.\n4. Do not treat TV channel overviews, media descriptions, or old Wikipedia articles as today's breaking news.\n5. Every factual claim must be backed by the retrieved search sources with dates where available.\n6. Format your answer as a clear, natural news summary (direct answer, key developments, dates, context, sources). Never output generic templates like 'Executive Overview & Analysis'.`;
-
-  if (memoryContext) {
-    systemText += `\n\n${memoryContext}`;
-  }
-
-  let fullPromptText = prompt;
-  if (searchContext) {
-    fullPromptText = `--- REAL-TIME RETRIEVED NEWS & SEARCH RESULTS (Current Date: ${currentDateStr}) ---\n${searchContext}\n--- END RETRIEVED SEARCH RESULTS ---\n\nUser Question: "${prompt}"\n\nPlease answer the user question using ONLY the retrieved news sources above. Provide a structured, verified news response with dates and source links. If retrieved sources are insufficient or outdated, explicitly state that live current information could not be verified.`;
-  } else if (docTexts.length > 0) {
-    fullPromptText = `${docTexts.join('\n\n')}\n\nUser Question: ${prompt || 'Please analyze the attached document(s) and provide key insights.'}`;
-  }
-
-  try {
-    const result = await providerRegistry.generate('gemini', {
-      system: systemText,
-      messages: buildMessagesArray(history, fullPromptText),
-      images: imageParts,
-      tools: enableGrounding ? [{ googleSearch: {} }] : null
-    });
-    return result.text;
-  } catch {
-    return null;
-  }
+  return invokeProviderWithContext('gemini', {
+    prompt,
+    history,
+    documents,
+    images: imageParts,
+    memories: Array.isArray(memories) ? memories : [],
+    languageInstruction,
+    searchContext,
+    isSearchGrounded: Boolean(enableGrounding || searchContext),
+    tools: enableGrounding ? [{ googleSearch: {} }] : null
+  });
 }
 
 /**
@@ -622,12 +609,11 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
 
     const memoryExtractionPromise = extractMemoriesFromPrompt(prompt, userId).catch(() => []);
     const langInstruction = getLanguageSystemInstruction(targetLanguage);
-    const memoryContext = formatMemoriesForContext(userMemories) + langInstruction;
 
-    // Prepare document text parts & image parts
-    const docTexts = parsedAttachments
+    // Prepare structured document parts & image parts for contextBuilder
+    const documents = parsedAttachments
       .filter(a => !a.isImage && a.text)
-      .map(a => `--- BEGIN ATTACHED FILE: "${a.name}" ---\n${a.text}\n--- END ATTACHED FILE: "${a.name}" ---`);
+      .map(a => ({ name: a.name || 'Attachment', text: a.text }));
 
     const imageParts = parsedAttachments
       .filter(a => a.isImage && a.base64Data)
@@ -647,7 +633,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
 
       // Step 1: Try Native Gemini Google Search Grounding
       if (modelProvider === 'gemini' || modelProvider === 'auto') {
-        aiResult = await callGemini(prompt, history, docTexts, imageParts, memoryContext, true, '');
+        aiResult = await callGemini(prompt, history, documents, imageParts, userMemories, true, '', langInstruction);
         if (aiResult) {
           responseSource = 'Search Grounding (Native Gemini)';
           console.log(`[AI] Gemini Search Grounding -> SUCCESS`);
@@ -672,7 +658,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
 
           // Provider Fallback Chain for Real-Time Search Context Synthesis: Gemini -> OpenAI -> Groq
           console.log(`[Real-Time Pipeline] Synthesizing search results with primary provider: Gemini...`);
-          aiResult = await callGemini(prompt, history, docTexts, imageParts, memoryContext, false, formattedContext);
+          aiResult = await callGemini(prompt, history, documents, imageParts, userMemories, false, formattedContext, langInstruction);
 
           if (aiResult) {
             responseSource = 'Web Search + Gemini Synthesis';
@@ -681,7 +667,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
             console.warn(`[AI] Gemini Web Search Synthesis -> FAILURE / Quota Exceeded`);
             if (config.ai.openaiApiKey) {
               console.log(`[AI] Real-time fallback to OpenAI synthesis...`);
-              aiResult = await callOpenAI(prompt, history, docTexts, imageParts, memoryContext, formattedContext);
+              aiResult = await callOpenAI(prompt, history, documents, imageParts, userMemories, formattedContext, langInstruction);
               if (aiResult) {
                 responseSource = 'Web Search + OpenAI Synthesis';
                 console.log(`[AI] OpenAI Web Search Synthesis -> SUCCESS`);
@@ -689,7 +675,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
             }
             if (!aiResult && config.ai.groqApiKey) {
               console.log(`[AI] Real-time fallback to Groq synthesis...`);
-              aiResult = await callGroq(prompt, history, docTexts, imageParts, memoryContext, formattedContext);
+              aiResult = await callGroq(prompt, history, documents, imageParts, userMemories, formattedContext, langInstruction);
               if (aiResult) {
                 responseSource = 'Web Search + Groq Synthesis';
                 console.log(`[AI] Groq Web Search Synthesis -> SUCCESS`);
@@ -704,17 +690,17 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
       // PATH A: Normal non-real-time prompt routing
       // Explicit provider routing or default auto-fallback chain
       if (modelProvider === 'groq') {
-        aiResult = await callGroq(prompt, history, docTexts, imageParts, memoryContext);
+        aiResult = await callGroq(prompt, history, documents, imageParts, userMemories, '', langInstruction);
         if (aiResult) responseSource = 'Groq Standard Generation';
       } else if (modelProvider === 'openai') {
-        aiResult = await callOpenAI(prompt, history, docTexts, imageParts, memoryContext);
+        aiResult = await callOpenAI(prompt, history, documents, imageParts, userMemories, '', langInstruction);
         if (aiResult) responseSource = 'OpenAI Standard Generation';
       } else if (modelProvider === 'copilot') {
-        aiResult = await callOpenRouter(prompt, history, docTexts, memoryContext);
+        aiResult = await callOpenRouter(prompt, history, documents, userMemories, langInstruction);
         if (aiResult) responseSource = 'OpenRouter Standard Generation';
       } else {
         // Default / Gemini / Auto Route (Primary Provider)
-        aiResult = await callGemini(prompt, history, docTexts, imageParts, memoryContext, false, '');
+        aiResult = await callGemini(prompt, history, documents, imageParts, userMemories, false, '', langInstruction);
         if (aiResult) {
           responseSource = 'Gemini Standard Generation';
           console.log(`[AI] Gemini -> SUCCESS`);
@@ -728,7 +714,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
       if (!aiResult) {
         if (modelProvider !== 'openai' && config.ai.openaiApiKey) {
           console.log(`[AI Fallback Chain] Secondary Fallback -> OpenAI`);
-          aiResult = await callOpenAI(prompt, history, docTexts, imageParts, memoryContext);
+          aiResult = await callOpenAI(prompt, history, documents, imageParts, userMemories, '', langInstruction);
           if (aiResult) {
             responseSource = 'OpenAI (Secondary Provider Fallback)';
           }
@@ -736,7 +722,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
 
         if (!aiResult && modelProvider !== 'groq' && config.ai.groqApiKey) {
           console.log(`[AI Fallback Chain] Tertiary Fallback -> Groq`);
-          aiResult = await callGroq(prompt, history, docTexts, imageParts, memoryContext);
+          aiResult = await callGroq(prompt, history, documents, imageParts, userMemories, '', langInstruction);
           if (aiResult) {
             responseSource = 'Groq (Tertiary Provider Fallback)';
           }
@@ -744,7 +730,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
 
         if (!aiResult && config.ai.openrouterApiKey) {
           console.log(`[AI Fallback Chain] Auxiliary Fallback -> OpenRouter`);
-          aiResult = await callOpenRouter(prompt, history, docTexts, memoryContext);
+          aiResult = await callOpenRouter(prompt, history, documents, userMemories, langInstruction);
           if (aiResult) {
             responseSource = 'OpenRouter Fallback';
           }
