@@ -155,7 +155,7 @@ Decompose `aiService.js` into maintainable modules while preserving all current 
 
 | # | Task | Fixes | Priority | Depends on |
 |---|---|---|---|---|
-| 2.1 [ ] | Extend characterization tests with **mocked-HTTP provider contract tests** (success, 429, 401, timeout, malformed) against the *current* functions | AI-01, TS-01 | P1 | Phase 1A |
+| 2.1 ✅ | Extended characterization tests with **mocked-HTTP provider contract tests** (`tests/providerContracts.test.js`, 23 tests covering success, 429, 401, timeout, malformed across Gemini, OpenAI, Groq, OpenRouter, and DALL-E 3 + Pollinations fallback; `docs/PHASE_2_1_PROVIDER_CONTRACT_TEST_REPORT.md`) | AI-01, TS-01 | P1 | Phase 1A |
 | 2.2 [ ] | Extract provider adapters with one interface `generate({system, messages, images, tools, stream, signal})` → `{text, usage, provider, model}`; keep the same models (moved to `config/models.json`); remove the duplicate Gemini REST loop (or keep as a single fallback) | AI-01, AI-08, PF-03 | P1 | 2.1 |
 | 2.3 [ ] | `contextBuilder`: single place for system prompt, memory block, document block, history windowing (token budgeting), delimited untrusted content; fix Gemini to use `systemInstruction` and make the "current news rules" prompt apply **only** to search-grounded turns | AI-02, SEC-16 | P1 | 2.2 |
 | 2.4 [ ] | `modelRouter`: respect explicit user choice; **capability flags** (vision, search, long-context) so image requests skip incapable providers; health tracking (simple circuit breaker) | AI-04, AI-03 | P1 | 2.2 |
