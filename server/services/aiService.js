@@ -2,118 +2,45 @@ import { executeToolIfMatched } from './toolsService.js';
 import { parseAttachment } from './fileParserService.js';
 import { extractMemoriesFromPrompt, getUserMemories } from './memoryService.js';
 import { getLanguageSystemInstruction, translateText } from './translationService.js';
-import { config } from '../config/index.js';
-import { providerRegistry } from '../ai/providerRegistry.js';
+import { modelRouter } from '../ai/modelRouter.js';
 import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWithTimeout } from '../ai/providers/base.js';
 
 /**
- * Shared provider invocation helper using centralized contextBuilder (Phase 2.3).
+ * Shared generation helper using centralized contextBuilder (Phase 2.3)
+ * and capability-aware modelRouter + circuit breaker (Phase 2.4).
  */
-async function invokeProviderWithContext(
-  providerId,
-  {
-    prompt = '',
-    history = [],
-    documents = [],
-    images = [],
-    memories = [],
-    languageInstruction = '',
-    searchContext = '',
-    isSearchGrounded = false,
-    tools = null
-  }
-) {
+async function routeWithContext({
+  requestedModel = 'auto',
+  prompt = '',
+  history = [],
+  documents = [],
+  images = [],
+  memories = [],
+  languageInstruction = '',
+  searchContext = '',
+  isSearchGrounded = false,
+  requiresSearch = false,
+  tools = null
+}) {
   const ctx = buildContext({
     prompt,
     history,
-    memories,
-    documents,
+    memories: Array.isArray(memories) ? memories : [],
+    documents: Array.isArray(documents) ? documents : [],
     searchContext,
     isSearchGrounded,
     languageInstruction
   });
 
-  try {
-    const result = await providerRegistry.generate(providerId, {
-      system: ctx.system,
-      messages: ctx.messages,
-      images,
-      tools
-    });
-    return result.text;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Call OpenAI adapter via providerRegistry + contextBuilder (compatibility wrapper)
- */
-async function callOpenAI(
-  prompt,
-  history,
-  documents,
-  imageParts,
-  memories = [],
-  searchContext = '',
-  languageInstruction = ''
-) {
-  if (!config.ai.openaiApiKey) {
-    console.warn('[AI] OPENAI_API_KEY is not configured or missing.');
-    return null;
-  }
-  return invokeProviderWithContext('openai', {
-    prompt,
-    history,
-    documents,
-    images: imageParts,
-    memories: Array.isArray(memories) ? memories : [],
-    languageInstruction,
-    searchContext,
-    isSearchGrounded: Boolean(searchContext)
-  });
-}
-
-/**
- * Call OpenRouter adapter via providerRegistry + contextBuilder (compatibility wrapper)
- */
-async function callOpenRouter(prompt, history, documents, memories = [], languageInstruction = '') {
-  if (!config.ai.openrouterApiKey) return null;
-  return invokeProviderWithContext('openrouter', {
-    prompt,
-    history,
-    documents,
-    memories: Array.isArray(memories) ? memories : [],
-    languageInstruction,
-    isSearchGrounded: false
-  });
-}
-
-/**
- * Call Groq adapter via providerRegistry + contextBuilder (compatibility wrapper)
- */
-async function callGroq(
-  prompt,
-  history,
-  documents,
-  imageParts,
-  memories = [],
-  searchContext = '',
-  languageInstruction = ''
-) {
-  if (!config.ai.groqApiKey) {
-    console.warn('[AI GROQ] GROQ_API_KEY is not configured or missing.');
-    return null;
-  }
-  return invokeProviderWithContext('groq', {
-    prompt,
-    history,
-    documents,
-    memories: Array.isArray(memories) ? memories : [],
-    languageInstruction,
-    searchContext,
-    isSearchGrounded: Boolean(searchContext)
+  return modelRouter.routeAndGenerate({
+    requestedModel,
+    system: ctx.system,
+    messages: ctx.messages,
+    images,
+    tools,
+    requiresSearch,
+    estimatedTokens: ctx.meta.estimatedTokens
   });
 }
 
@@ -328,37 +255,6 @@ export function generateNewsSearchQuery(prompt, history = []) {
   }
 
   return cleaned;
-}
-
-/**
- * Call Google Gemini adapter via providerRegistry + contextBuilder (compatibility wrapper)
- */
-async function callGemini(
-  prompt,
-  history,
-  documents,
-  imageParts,
-  memories = [],
-  enableGrounding = false,
-  searchContext = '',
-  languageInstruction = ''
-) {
-  if (!config.ai.geminiApiKey) {
-    console.warn('[AI GEMINI RESULT] success: false, error: "NO_VALID_GEMINI_API_KEY"');
-    return null;
-  }
-
-  return invokeProviderWithContext('gemini', {
-    prompt,
-    history,
-    documents,
-    images: imageParts,
-    memories: Array.isArray(memories) ? memories : [],
-    languageInstruction,
-    searchContext,
-    isSearchGrounded: Boolean(enableGrounding || searchContext),
-    tools: enableGrounding ? [{ googleSearch: {} }] : null
-  });
 }
 
 /**
@@ -626,19 +522,32 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
 
     let aiResult = null;
     let responseSource = 'Unknown';
+    let routingError = null;
 
     // PATH B: Real-Time Search Routing Pipeline
     if (isCurrentInfo) {
       console.log(`[Real-Time Pipeline] 🚀 Started processing current-information query: "${prompt}"`);
 
-      // Step 1: Try Native Gemini Google Search Grounding
+      // Step 1: Try Native Search Grounding via capability-aware modelRouter (requiresSearch: true)
       if (modelProvider === 'gemini' || modelProvider === 'auto') {
-        aiResult = await callGemini(prompt, history, documents, imageParts, userMemories, true, '', langInstruction);
-        if (aiResult) {
-          responseSource = 'Search Grounding (Native Gemini)';
-          console.log(`[AI] Gemini Search Grounding -> SUCCESS`);
-        } else {
-          console.warn(`[AI] Gemini Search Grounding -> FAILURE / 429 Quota Exceeded`);
+        try {
+          const groundedRes = await routeWithContext({
+            requestedModel: modelProvider,
+            prompt,
+            history,
+            documents,
+            images: imageParts,
+            memories: userMemories,
+            languageInstruction: langInstruction,
+            isSearchGrounded: true,
+            requiresSearch: true,
+            tools: [{ googleSearch: {} }]
+          });
+          aiResult = groundedRes.text;
+          responseSource = `Search Grounding (${groundedRes.provider}:${groundedRes.model})`;
+          console.log(`[AI] ${groundedRes.provider} Search Grounding -> SUCCESS`);
+        } catch {
+          console.warn(`[AI] Native Search Grounding -> FAILURE / Unavailable`);
         }
       }
 
@@ -656,91 +565,63 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
             `Source [${i + 1}] (${r.source} | Date: ${r.date || 'Recent'}): "${r.title}" (${r.url})\nSnippet: ${r.snippet}`
           ).join('\n\n');
 
-          // Provider Fallback Chain for Real-Time Search Context Synthesis: Gemini -> OpenAI -> Groq
-          console.log(`[Real-Time Pipeline] Synthesizing search results with primary provider: Gemini...`);
-          aiResult = await callGemini(prompt, history, documents, imageParts, userMemories, false, formattedContext, langInstruction);
-
-          if (aiResult) {
-            responseSource = 'Web Search + Gemini Synthesis';
-            console.log(`[AI] Gemini Web Search Synthesis -> SUCCESS`);
-          } else {
-            console.warn(`[AI] Gemini Web Search Synthesis -> FAILURE / Quota Exceeded`);
-            if (config.ai.openaiApiKey) {
-              console.log(`[AI] Real-time fallback to OpenAI synthesis...`);
-              aiResult = await callOpenAI(prompt, history, documents, imageParts, userMemories, formattedContext, langInstruction);
-              if (aiResult) {
-                responseSource = 'Web Search + OpenAI Synthesis';
-                console.log(`[AI] OpenAI Web Search Synthesis -> SUCCESS`);
-              }
-            }
-            if (!aiResult && config.ai.groqApiKey) {
-              console.log(`[AI] Real-time fallback to Groq synthesis...`);
-              aiResult = await callGroq(prompt, history, documents, imageParts, userMemories, formattedContext, langInstruction);
-              if (aiResult) {
-                responseSource = 'Web Search + Groq Synthesis';
-                console.log(`[AI] Groq Web Search Synthesis -> SUCCESS`);
-              }
-            }
+          try {
+            const synthRes = await routeWithContext({
+              requestedModel: modelProvider || 'auto',
+              prompt,
+              history,
+              documents,
+              images: imageParts,
+              memories: userMemories,
+              languageInstruction: langInstruction,
+              searchContext: formattedContext,
+              isSearchGrounded: true
+            });
+            aiResult = synthRes.text;
+            responseSource = `Web Search + ${synthRes.provider}:${synthRes.model} Synthesis`;
+            console.log(`[AI] ${synthRes.provider} Web Search Synthesis -> SUCCESS`);
+          } catch (err) {
+            routingError = err;
+            console.warn(`[AI] Web Search Synthesis -> FAILURE (${err.code || 'ERROR'})`);
           }
         }
       }
 
       console.log(`[Real-Time Pipeline] completed`);
     } else {
-      // PATH A: Normal non-real-time prompt routing
-      // Explicit provider routing or default auto-fallback chain
-      if (modelProvider === 'groq') {
-        aiResult = await callGroq(prompt, history, documents, imageParts, userMemories, '', langInstruction);
-        if (aiResult) responseSource = 'Groq Standard Generation';
-      } else if (modelProvider === 'openai') {
-        aiResult = await callOpenAI(prompt, history, documents, imageParts, userMemories, '', langInstruction);
-        if (aiResult) responseSource = 'OpenAI Standard Generation';
-      } else if (modelProvider === 'copilot') {
-        aiResult = await callOpenRouter(prompt, history, documents, userMemories, langInstruction);
-        if (aiResult) responseSource = 'OpenRouter Standard Generation';
-      } else {
-        // Default / Gemini / Auto Route (Primary Provider)
-        aiResult = await callGemini(prompt, history, documents, imageParts, userMemories, false, '', langInstruction);
-        if (aiResult) {
-          responseSource = 'Gemini Standard Generation';
-          console.log(`[AI] Gemini -> SUCCESS`);
-        } else {
-          console.warn(`[AI] Gemini -> FAILURE / 429 Quota Exceeded`);
-        }
-      }
-
-      // Intelligent Provider Fallback Chain for Non-Real-Time Queries:
-      // Gemini (Primary) → OpenAI (Secondary) → Groq (Tertiary)
-      if (!aiResult) {
-        if (modelProvider !== 'openai' && config.ai.openaiApiKey) {
-          console.log(`[AI Fallback Chain] Secondary Fallback -> OpenAI`);
-          aiResult = await callOpenAI(prompt, history, documents, imageParts, userMemories, '', langInstruction);
-          if (aiResult) {
-            responseSource = 'OpenAI (Secondary Provider Fallback)';
-          }
-        }
-
-        if (!aiResult && modelProvider !== 'groq' && config.ai.groqApiKey) {
-          console.log(`[AI Fallback Chain] Tertiary Fallback -> Groq`);
-          aiResult = await callGroq(prompt, history, documents, imageParts, userMemories, '', langInstruction);
-          if (aiResult) {
-            responseSource = 'Groq (Tertiary Provider Fallback)';
-          }
-        }
-
-        if (!aiResult && config.ai.openrouterApiKey) {
-          console.log(`[AI Fallback Chain] Auxiliary Fallback -> OpenRouter`);
-          aiResult = await callOpenRouter(prompt, history, documents, userMemories, langInstruction);
-          if (aiResult) {
-            responseSource = 'OpenRouter Fallback';
-          }
-        }
+      // PATH A: Normal non-real-time routing via capability-aware modelRouter + circuit breaker
+      try {
+        const genRes = await routeWithContext({
+          requestedModel: modelProvider || 'auto',
+          prompt,
+          history,
+          documents,
+          images: imageParts,
+          memories: userMemories,
+          languageInstruction: langInstruction,
+          isSearchGrounded: false
+        });
+        aiResult = genRes.text;
+        responseSource = genRes.fallbackFrom
+          ? `${genRes.provider}:${genRes.model} (Fallback from ${genRes.fallbackFrom})`
+          : `${genRes.provider}:${genRes.model} Standard Generation`;
+      } catch (err) {
+        routingError = err;
+        console.warn(`[AI Router] Generation failed (${err.code || 'ERROR'}): ${err.message}`);
       }
     }
 
     // PATH C / ERROR NOTICE HANDLING — DO NOT SILENTLY CALL getSmartOfflineResponse()
     if (!aiResult) {
       const newlySavedMemories = await memoryExtractionPromise;
+
+      if (routingError && (routingError.code === 'INVALID_MODEL' || routingError.code === 'CAPABILITY_NOT_SUPPORTED')) {
+        return {
+          response: `⚠️ **AI Service Notice**: ${routingError.message}`,
+          newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
+          userMemories
+        };
+      }
 
       if (isCurrentInfo) {
         console.log(`[AI FALLBACK] getSmartOfflineResponse invoked: false (reason: "Current query search/grounding notice boundary")`);
@@ -952,28 +833,18 @@ Format clearly with distinct markdown section headers.`;
   const prompt = `${systemPrompt}\n\n\`\`\`${language}\n${code}\n\`\`\``;
 
   let result = null;
-  if (modelProvider === 'openai') {
-    result = await callOpenAI(prompt, [], [], [], '');
-  } else if (modelProvider === 'groq') {
-    result = await callGroq(prompt, [], [], [], '');
-  } else if (modelProvider === 'copilot') {
-    result = await callOpenRouter(prompt, [], [], '');
-  } else if (modelProvider === 'gemini') {
-    result = await callGemini(prompt, [], [], [], '');
-  }
-
-  // Multi-tier fallback chain for Code Assistant: Gemini -> OpenAI -> Groq -> OpenRouter
-  if (!result) {
-    result = await callGemini(prompt, [], [], [], '');
-  }
-  if (!result) {
-    result = await callOpenAI(prompt, [], [], [], '');
-  }
-  if (!result) {
-    result = await callGroq(prompt, [], [], [], '');
-  }
-  if (!result) {
-    result = await callOpenRouter(prompt, [], [], '');
+  try {
+    const routed = await routeWithContext({
+      requestedModel: modelProvider || 'auto',
+      prompt,
+      history: [],
+      documents: [],
+      images: [],
+      memories: []
+    });
+    result = routed.text;
+  } catch {
+    result = null;
   }
 
   // Fallback to local offline structural code analyzer engine
