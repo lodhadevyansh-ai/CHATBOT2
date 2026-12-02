@@ -2,6 +2,8 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestAppServer } from './helpers/testServer.js';
 import { UserRepo, PasswordResetTokenRepo } from '../server/repositories/index.js';
+import Memory from '../server/models/Memory.js';
+import Conversation from '../server/models/Conversation.js';
 import { getSentEmails, clearSentEmails } from '../server/utils/mailer.js';
 import { disconnectDB } from '../server/db/mongo.js';
 import { resetAllRateLimiters } from '../server/middleware/rateLimit.js';
@@ -281,5 +283,33 @@ describe('Phase 1B Security & Authorization Tests', () => {
 
     const afterDel = await srv.request('GET', '/api/auth/me', { token: token2 });
     assert.equal(afterDel.status, 401);
+  });
+
+  it('1B.3 & 1E: guest /api/chat/generate enforces 10-request rate limit and persists zero user-specific data', async () => {
+    resetAllRateLimiters();
+    const memoriesBefore = await Memory.countDocuments();
+    const conversationsBefore = await Conversation.countDocuments();
+
+    // Send 10 guest requests using the deterministic local calculator tool (no live AI provider call)
+    for (let i = 0; i < 10; i++) {
+      const res = await srv.request('POST', '/api/chat/generate', {
+        body: { prompt: `calculate ${i + 1} + 1` }
+      });
+      assert.equal(res.status, 200, `Guest request #${i + 1} should succeed, got ${res.status}`);
+      assert.deepEqual(res.data.newMemories, []);
+      assert.equal(res.data.totalMemoriesCount, 0);
+    }
+
+    // 11th guest request must be rate-limited with 429 + Retry-After
+    const limited = await srv.request('POST', '/api/chat/generate', {
+      body: { prompt: 'calculate 11 + 1' }
+    });
+    assert.equal(limited.status, 429);
+    assert.ok(limited.headers.get('retry-after'));
+    assert.match(limited.data.error, /guest request limit/i);
+
+    // Confirm zero memories and zero conversations were persisted for guest requests
+    assert.equal(await Memory.countDocuments(), memoriesBefore);
+    assert.equal(await Conversation.countDocuments(), conversationsBefore);
   });
 });

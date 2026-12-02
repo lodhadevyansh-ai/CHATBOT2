@@ -17,7 +17,7 @@
   - **Phase 1D (MongoDB Models, Repositories & Startup Readiness):** **COMPLETE**
   - **Phase 1E (JSON-to-MongoDB Migration, Cut-Over, Deletion & Git Hygiene):** **COMPLETE (Code, Live Cut-Over, Record-Level Verification, Index Hygiene & Local `JWT_SECRET` Rotation)** / **PARTIAL (Public-Repo Readiness: Git history purge via `git filter-repo`, legacy account password resets, and MongoDB auth still pending before any public push or external deployment)**
 - **Final Recommendation:** **READY FOR PHASE 2** for local/private development (after committing the uncommitted Phase 1E hardening changes). **DO NOT make the repository public or deploy externally** until the 4 historical commits containing `server/data/*.json` are purged with `git filter-repo`, the 3 legacy accounts reset their passwords, and MongoDB access control is enabled.
-- **Code & Automated Verification Health:** Strong. All **57/57 automated tests across 9 suites PASS** against a real ephemeral MongoDB 8.3 instance, **ESLint PASSES (0 errors, 0 warnings)**, **Vite production build PASSES (89 modules, 2.19s)**, all static code invariants pass, and **live read-only record-level `--verify` PASSES (`verified: true`, `diffs: []`, 0 config warnings)**.
+- **Code & Automated Verification Health:** Strong. All **59/59 automated tests across 9 suites PASS** against a real ephemeral MongoDB 8.3 instance, **ESLint PASSES (0 errors, 0 warnings)**, **Vite production build PASSES**, all static code invariants pass, and **live read-only record-level `--verify` PASSES (`verified: true`, `diffs: []`, 0 config warnings)**.
 
 ---
 
@@ -171,11 +171,9 @@
 
 ## 11. Missing Tests and Unverified Behavior
 
-1. **Replica-set transaction branch** in `AccountDeletionService.deleteAccount` (ephemeral `mongod` is standalone).
-2. **HTTP integration test for `JSON_READ_FALLBACK=true`** when MongoDB is disconnected (currently only `jsonReadFallback.getConversationsByUser` unit check is tested).
-3. **Guest `/api/chat/generate` rate-limit (`guestGenerateLimiter`, 10 req/15 min) & zero-persistence HTTP test** (middleware is wired in `chat.js`, not explicitly asserted in `security.test.js`).
-4. **Production SMTP email delivery** for `server/utils/mailer.js` (dev console / test capture only).
-5. **Frontend browser E2E** (manual/Playwright verification deferred to Phase 6/7).
+1. **Replica-set transaction branch** in `AccountDeletionService.deleteAccount` (**UNVERIFIED**: ephemeral `mongod` is standalone; standalone fallback path is verified).
+2. **Production SMTP email delivery** for `server/utils/mailer.js` (dev console / test capture only).
+3. **Frontend browser E2E** (manual/Playwright verification deferred to Phase 6/7).
 
 ---
 

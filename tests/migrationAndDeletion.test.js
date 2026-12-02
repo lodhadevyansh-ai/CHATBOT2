@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
+import { spawnSync } from 'child_process';
 import mongoose from 'mongoose';
 import { startEphemeralMongo } from './helpers/ephemeralMongo.js';
 import { connectDB, disconnectDB } from '../server/db/mongo.js';
@@ -157,7 +158,12 @@ describe('Phase 1E Migration, Cut-Over, Fallback & Cascading Account Deletion Te
     fs.rmSync(backupDir, { recursive: true, force: true });
   });
 
-  it('1E.1: dry-run reports counts, duplicates, invalid records & missing refs without modifying MongoDB', async () => {
+  it('1E.1: dry-run reports counts, duplicates, invalid records & missing refs without modifying MongoDB or source JSON files', async () => {
+    const dbFile = path.join(fixtureDir, 'db.json');
+    const analyticsFile = path.join(fixtureDir, 'analytics.json');
+    const dbHashBefore = sha256(dbFile);
+    const analyticsHashBefore = sha256(analyticsFile);
+
     const dryReport = await runMigration({ mode: 'dry-run', dataDir: fixtureDir });
     assert.equal(dryReport.mode, 'dry-run');
     assert.equal(dryReport.modifiedDatabase, false);
@@ -168,21 +174,60 @@ describe('Phase 1E Migration, Cut-Over, Fallback & Cascading Account Deletion Te
     assert.equal(dryReport.duplicates.memories.length, 1);
     assert.equal(dryReport.targetCounts.users, 0);
     assert.equal(await User.countDocuments(), 0);
+    assert.equal(sha256(dbFile), dbHashBefore);
+    assert.equal(sha256(analyticsFile), analyticsHashBefore);
   });
 
-  it('1E.1: execute requires verified backup, migrates all types idempotently, preserves timestamps/order & GridFS bytes, and passes --verify', async () => {
+  it('1E.1: execute rejects missing or SHA-256 mismatched backup without writing to MongoDB', async () => {
     // Missing backup must fail
     await assert.rejects(() => runMigration({ mode: 'execute', dataDir: fixtureDir }));
+    assert.equal(await User.countDocuments(), 0);
+
+    // Mismatched backup (tampered db.json) must fail
+    const badBackupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatbot2-bad-bak-'));
+    try {
+      fs.writeFileSync(path.join(badBackupDir, 'db.json'), '{"users":[]}');
+      fs.copyFileSync(path.join(fixtureDir, 'analytics.json'), path.join(badBackupDir, 'analytics.json'));
+
+      await assert.rejects(
+        () => runMigration({ mode: 'execute', dataDir: fixtureDir, backupDir: badBackupDir }),
+        /checksum mismatch/i
+      );
+      assert.equal(await User.countDocuments(), 0);
+    } finally {
+      fs.rmSync(badBackupDir, { recursive: true, force: true });
+    }
+  });
+
+  it('1E.1: execute preserves existing MongoDB-only records while migrating all types idempotently, preserving timestamps/order & GridFS bytes, and passing --verify', async () => {
+    // Seed pre-existing MongoDB-only records (must be preserved untouched by migration)
+    const mongoOnlyUser = await User.create({
+      username: 'MongoOnlyUser',
+      email: 'mongo-only@example.com',
+      passwordHash: '$2b$10$dummyhashvalueformongoonlyuser0000000000000000000000000'
+    });
+    const mongoOnlyMem = await Memory.create({
+      userId: mongoOnlyUser._id.toString(),
+      key: 'editor',
+      value: 'neovim',
+      category: 'preference'
+    });
+    const mongoOnlyEvent = await AnalyticsEvent.create({
+      userId: mongoOnlyUser._id,
+      type: 'message',
+      model: 'gemini',
+      status: 'ok'
+    });
 
     // Execute with verified backup
     const exec1 = await runMigration({ mode: 'execute', dataDir: fixtureDir, backupDir });
     assert.equal(exec1.backupVerified, true);
-    assert.equal(exec1.targetCounts.users, 2);
+    assert.equal(exec1.targetCounts.users, 3); // 2 migrated + 1 pre-existing MongoDB-only
     assert.equal(exec1.targetCounts.conversations, 1);
     assert.equal(exec1.targetCounts.messages, 4); // 2 Q&A pairs = 4 messages
     assert.equal(exec1.targetCounts.attachments, 1);
-    assert.equal(exec1.targetCounts.memories, 1);
-    assert.equal(exec1.targetCounts.analyticsEvents, 4); // 2 auto + 1 gemini + 1 signup
+    assert.equal(exec1.targetCounts.memories, 2); // 1 migrated + 1 pre-existing MongoDB-only
+    assert.equal(exec1.targetCounts.analyticsEvents, 5); // 4 migrated + 1 pre-existing MongoDB-only
 
     // Re-running execute must be 100% idempotent (zero duplicates!)
     const exec2 = await runMigration({ mode: 'execute', dataDir: fixtureDir, backupDir });
@@ -192,6 +237,12 @@ describe('Phase 1E Migration, Cut-Over, Fallback & Cascading Account Deletion Te
     assert.equal(exec2.migrated.messages, 0);
     assert.equal(exec2.migrated.attachments, 0);
     assert.equal(exec2.migrated.analyticsEvents, 0);
+
+    // Pre-existing MongoDB-only records remain completely intact
+    assert.ok(await User.findById(mongoOnlyUser._id).lean());
+    const preservedMem = await Memory.findById(mongoOnlyMem._id).lean();
+    assert.equal(preservedMem?.value, 'neovim');
+    assert.ok(await AnalyticsEvent.findById(mongoOnlyEvent._id).lean());
 
     // Check legacyId, timestamps, message ordering, GridFS content, and memory deduplication
     const u1 = await User.findOne({ legacyId: 'legacy-u1' }).lean();
@@ -215,10 +266,17 @@ describe('Phase 1E Migration, Cut-Over, Fallback & Cascading Account Deletion Te
     const memDoc = await Memory.findOne({ userId: u1._id.toString(), key: 'name' }).lean();
     assert.equal(memDoc.value, 'Newest Name');
 
-    // Verify mode passes with zero diffs
+    // Verify mode passes with zero diffs and accounts for MongoDB-only extras separately
     const verifyRes = await runMigration({ mode: 'verify', dataDir: fixtureDir });
     assert.equal(verifyRes.verified, true);
     assert.equal(verifyRes.diffs.length, 0);
+    assert.equal(verifyRes.extraTargetRecords.memories, 1);
+    assert.equal(verifyRes.extraTargetRecords.analyticsEvents, 1);
+
+    // Clean up MongoDB-only seed records so subsequent tests have a predictable baseline
+    await User.deleteOne({ _id: mongoOnlyUser._id });
+    await Memory.deleteOne({ _id: mongoOnlyMem._id });
+    await AnalyticsEvent.deleteOne({ _id: mongoOnlyEvent._id });
   });
 
   it('1E.1 (Hardened --verify): catches missing memory/analytics despite extra target records, catches owner mismatch, and stays read-only', async () => {
@@ -278,12 +336,60 @@ describe('Phase 1E Migration, Cut-Over, Fallback & Cascading Account Deletion Te
     assert.equal(verifyClean.diffs.length, 0);
   });
 
-  it('1E.2: read-only JSON fallback never modifies JSON files', async () => {
+  it('1E.2: read-only JSON fallback never modifies JSON files and is strictly gated at the HTTP layer', async () => {
     const dbFile = path.join(fixtureDir, 'db.json');
     const hashBefore = sha256(dbFile);
-    // Calling read-only fallback reader must not modify the source file
+    // Calling read-only fallback reader directly must not modify the source file
     const convs = jsonReadFallback.getConversationsByUser('legacy-u1');
     assert.ok(Array.isArray(convs));
+    assert.equal(sha256(dbFile), hashBefore);
+
+    // Spawn an isolated HTTP test probe with MongoDB disconnected to verify:
+    // (a) JSON_READ_FALLBACK=false (default) returns 503 on reads
+    // (b) JSON_READ_FALLBACK=true serves read-only GET /api/chat/conversations (200) and rejects POST writes (503)
+    const probeScript = `
+      import jwt from 'jsonwebtoken';
+      import { createTestAppServer } from './tests/helpers/testServer.js';
+      import { config } from './server/config/index.js';
+
+      const srv = await createTestAppServer({ connectMongo: false });
+      try {
+        const token = jwt.sign({ id: 'legacy-u1', tokenVersion: 0 }, config.jwtSecret, { algorithm: 'HS256', expiresIn: '1h' });
+        const getRes = await srv.request('GET', '/api/chat/conversations', { token });
+        const postRes = await srv.request('POST', '/api/chat/conversations', { token, body: { title: 'Blocked Write' } });
+        console.log(JSON.stringify({ getStatus: getRes.status, getConvs: getRes.data?.conversations || [], postStatus: postRes.status }));
+      } finally {
+        await srv.close();
+      }
+    `;
+
+    const runProbe = (fallbackFlag) => {
+      const res = spawnSync(process.execPath, ['--input-type=module', '-e', probeScript], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          NODE_ENV: 'test',
+          JWT_SECRET: 'fallback-http-test-secret-at-least-32-chars!!',
+          DATA_DIR: fixtureDir,
+          JSON_READ_FALLBACK: fallbackFlag
+        },
+        encoding: 'utf-8',
+        timeout: 15000
+      });
+      assert.equal(res.status, 0, `Fallback probe (${fallbackFlag}) failed: ${res.stderr}`);
+      const lastLine = res.stdout.trim().split(/\r?\n/).pop();
+      return JSON.parse(lastLine);
+    };
+
+    const disabledRes = runProbe('false');
+    assert.equal(disabledRes.getStatus, 503);
+    assert.equal(disabledRes.postStatus, 503);
+
+    const enabledRes = runProbe('true');
+    assert.equal(enabledRes.getStatus, 200);
+    assert.equal(enabledRes.getConvs.length, 1);
+    assert.equal(enabledRes.getConvs[0].title, 'First Migrated Chat');
+    assert.equal(enabledRes.postStatus, 503);
     assert.equal(sha256(dbFile), hashBefore);
   });
 
