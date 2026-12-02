@@ -9,9 +9,12 @@
     ],
     "restFallbackModel": "gemini-3.6-flash",
     "timeoutMs": 6000,
+    "maxContextTokens": 128000,
     "capabilities": {
       "vision": true,
+      "search": true,
       "searchGrounding": true,
+      "longContext": true,
       "tools": false,
       "streaming": false
     }
@@ -21,9 +24,12 @@
     "models": [
       "gpt-4o-mini"
     ],
+    "maxContextTokens": 128000,
     "capabilities": {
       "vision": true,
+      "search": false,
       "searchGrounding": false,
+      "longContext": true,
       "tools": false,
       "streaming": false
     }
@@ -36,9 +42,12 @@
       "llama-3.1-8b-instant"
     ],
     "baseURL": "https://api.groq.com/openai/v1",
+    "maxContextTokens": 32768,
     "capabilities": {
       "vision": false,
+      "search": false,
       "searchGrounding": false,
+      "longContext": false,
       "tools": false,
       "streaming": false
     }
@@ -50,9 +59,12 @@
     ],
     "endpoint": "https://openrouter.ai/api/v1/chat/completions",
     "timeoutMs": 6000,
+    "maxContextTokens": 32768,
     "capabilities": {
       "vision": false,
+      "search": false,
       "searchGrounding": false,
+      "longContext": false,
       "tools": false,
       "streaming": false
     }
