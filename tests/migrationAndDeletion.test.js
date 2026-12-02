@@ -221,6 +221,63 @@ describe('Phase 1E Migration, Cut-Over, Fallback & Cascading Account Deletion Te
     assert.equal(verifyRes.diffs.length, 0);
   });
 
+  it('1E.1 (Hardened --verify): catches missing memory/analytics despite extra target records, catches owner mismatch, and stays read-only', async () => {
+    const u1 = await User.findOne({ legacyId: 'legacy-u1' }).lean();
+    const u2 = await User.findOne({ legacyId: 'legacy-u2' }).lean();
+
+    // 1. Delete migrated memory and add 2 extra unrelated memories (targetCount = 2 > sourceCount = 1)
+    const origMem = await Memory.findOne({ userId: u1._id.toString(), key: 'name' }).lean();
+    await Memory.deleteOne({ _id: origMem._id });
+    const extraMems = await Memory.insertMany([
+      { userId: u2._id.toString(), key: 'extra_1', value: 'v1', category: 'fact' },
+      { userId: u2._id.toString(), key: 'extra_2', value: 'v2', category: 'fact' }
+    ]);
+
+    const verifyMissingMem = await runMigration({ mode: 'verify', dataDir: fixtureDir });
+    assert.equal(verifyMissingMem.verified, false);
+    assert.ok(verifyMissingMem.diffs.some((d) => d.type === 'missing_memory' && d.key === 'name'));
+    // Confirm --verify is read-only (did not recreate the missing memory)
+    assert.equal(await Memory.findOne({ userId: u1._id.toString(), key: 'name' }).lean(), null);
+
+    // Restore memory and clean up extra memories
+    await Memory.collection.insertOne(origMem);
+    await Memory.deleteMany({ _id: mongoose.trusted({ $in: extraMems.map((m) => m._id) }) });
+
+    // 2. Delete one migrated analytics event and add 2 extra unrelated events (targetCount > sourceCount)
+    const origEv = await AnalyticsEvent.findOne({ legacyId: 'legacy-daily-2026-01-12-signup-0' }).lean();
+    await AnalyticsEvent.deleteOne({ _id: origEv._id });
+    const extraEvs = await AnalyticsEvent.insertMany([
+      { type: 'message', model: 'gemini', status: 'ok' },
+      { type: 'message', model: 'openai', status: 'ok' }
+    ]);
+
+    const verifyMissingEv = await runMigration({ mode: 'verify', dataDir: fixtureDir });
+    assert.equal(verifyMissingEv.verified, false);
+    assert.ok(
+      verifyMissingEv.diffs.some(
+        (d) => d.type === 'missing_analytics_event' && d.legacyId === 'legacy-daily-2026-01-12-signup-0'
+      )
+    );
+
+    // Restore analytics event and clean up extras
+    await AnalyticsEvent.collection.insertOne(origEv);
+    await AnalyticsEvent.deleteMany({ _id: mongoose.trusted({ $in: extraEvs.map((e) => e._id) }) });
+
+    // 3. Conversation ownership mismatch detected
+    const conv = await Conversation.findOne({ legacyId: 'legacy-c1' }).lean();
+    await Conversation.updateOne({ _id: conv._id }, { $set: { userId: u2._id } });
+
+    const verifyOwnerMismatch = await runMigration({ mode: 'verify', dataDir: fixtureDir });
+    assert.equal(verifyOwnerMismatch.verified, false);
+    assert.ok(verifyOwnerMismatch.diffs.some((d) => d.type === 'conversation_owner_mismatch'));
+
+    // Restore ownership and confirm clean verification
+    await Conversation.updateOne({ _id: conv._id }, { $set: { userId: u1._id } });
+    const verifyClean = await runMigration({ mode: 'verify', dataDir: fixtureDir });
+    assert.equal(verifyClean.verified, true);
+    assert.equal(verifyClean.diffs.length, 0);
+  });
+
   it('1E.2: read-only JSON fallback never modifies JSON files', async () => {
     const dbFile = path.join(fixtureDir, 'db.json');
     const hashBefore = sha256(dbFile);
