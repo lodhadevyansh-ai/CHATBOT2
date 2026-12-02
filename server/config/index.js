@@ -1,9 +1,29 @@
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const MODELS_CONFIG_PATH = path.resolve(__dirname, 'models.json');
+
+function deepFreeze(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  Object.freeze(obj);
+  for (const val of Object.values(obj)) {
+    if (val && typeof val === 'object' && !Object.isFrozen(val)) {
+      deepFreeze(val);
+    }
+  }
+  return obj;
+}
+
+export function loadModelConfig() {
+  const raw = fs.readFileSync(MODELS_CONFIG_PATH, 'utf-8');
+  return deepFreeze(JSON.parse(raw));
+}
+
+const MODEL_CONFIG = loadModelConfig();
 
 if (process.env.NODE_ENV !== 'test') {
   dotenv.config();
@@ -179,20 +199,12 @@ export function loadConfig(env = process.env) {
     groqApiKey: normalizeOptionalKey(env.GROQ_API_KEY),
     openrouterApiKey: normalizeOptionalKey(env.OPENROUTER_API_KEY || env.COPILOT_API_KEY),
     models: Object.freeze({
-      gemini: Object.freeze([
-        'gemini-3.6-flash',
-        'gemini-3.5-flash',
-        'gemini-flash-latest',
-        'gemini-pro-latest'
-      ]),
-      openai: 'gpt-4o-mini',
-      groq: Object.freeze([
-        'openai/gpt-oss-120b',
-        'llama-3.3-70b-versatile',
-        'llama-3.1-8b-instant'
-      ]),
-      openrouter: 'meta-llama/llama-3.3-70b-instruct:free'
-    })
+      gemini: MODEL_CONFIG.gemini.models,
+      openai: MODEL_CONFIG.openai.defaultModel,
+      groq: MODEL_CONFIG.groq.models,
+      openrouter: MODEL_CONFIG.openrouter.defaultModel
+    }),
+    modelConfig: MODEL_CONFIG
   });
 
   return Object.freeze({

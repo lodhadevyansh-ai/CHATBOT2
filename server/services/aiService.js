@@ -1,29 +1,31 @@
-import { GoogleGenAI } from '@google/genai';
-import OpenAI from 'openai';
 import { executeToolIfMatched } from './toolsService.js';
 import { parseAttachment } from './fileParserService.js';
 import { extractMemoriesFromPrompt, getUserMemories, formatMemoriesForContext } from './memoryService.js';
 import { getLanguageSystemInstruction, translateText } from './translationService.js';
 import { config } from '../config/index.js';
+import { providerRegistry } from '../ai/providerRegistry.js';
+import { fetchWithTimeout } from '../ai/providers/base.js';
 
 /**
- * Utility helper for fetching with strict timeout control to eliminate long response delays
+ * Helper to build normalized conversation messages from history + current prompt
  */
-function fetchWithTimeout(url, options, timeoutMs = 6000) {
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(url, { ...options, signal: controller.signal })
-    .finally(() => clearTimeout(id));
+function buildMessagesArray(history, userContent) {
+  const messages = [];
+  if (Array.isArray(history)) {
+    history.forEach((item) => {
+      if (item.question) messages.push({ role: 'user', content: item.question });
+      if (item.answer) messages.push({ role: 'assistant', content: item.answer });
+    });
+  }
+  messages.push({ role: 'user', content: userContent });
+  return messages;
 }
 
 /**
- * Call OpenAI API (ChatGPT) with injected AI Memory context & optional real-time search context
+ * Call OpenAI adapter via providerRegistry (compatibility wrapper)
  */
 async function callOpenAI(prompt, history, docTexts, imageParts, memoryContext = '', searchContext = '') {
-  const apiKey = config.ai.openaiApiKey;
-  const isKeyPresent = !!apiKey;
-
-  if (!isKeyPresent) {
+  if (!config.ai.openaiApiKey) {
     console.warn('[AI] OPENAI_API_KEY is not configured or missing.');
     return null;
   }
@@ -39,17 +41,6 @@ async function callOpenAI(prompt, history, docTexts, imageParts, memoryContext =
     systemPrompt += `\n\n${memoryContext}`;
   }
 
-  const messages = [
-    { role: 'system', content: systemPrompt }
-  ];
-
-  if (Array.isArray(history)) {
-    history.forEach(item => {
-      if (item.question) messages.push({ role: 'user', content: item.question });
-      if (item.answer) messages.push({ role: 'assistant', content: item.answer });
-    });
-  }
-
   let userContent = prompt;
   if (searchContext) {
     userContent = `--- REAL-TIME RETRIEVED NEWS & SEARCH RESULTS (Current Date: ${currentDateStr}) ---\n${searchContext}\n--- END RETRIEVED SEARCH RESULTS ---\n\nUser Question: "${prompt}"\n\nPlease answer the user question using ONLY the retrieved news sources above. Provide a structured, verified news response with dates and source links. If retrieved sources are insufficient or outdated, explicitly state that live current information could not be verified.`;
@@ -57,60 +48,27 @@ async function callOpenAI(prompt, history, docTexts, imageParts, memoryContext =
     userContent = `${docTexts.join('\n\n')}\n\nUser Question: ${prompt || 'Please analyze the attached file(s).'}`;
   }
 
-  // Format multimodal if image present
-  if (imageParts.length > 0) {
-    const contentArray = [{ type: 'text', text: userContent }];
-    imageParts.forEach(img => {
-      contentArray.push({
-        type: 'image_url',
-        image_url: { url: `data:${img.inlineData.mimeType};base64,${img.inlineData.data}` }
-      });
-    });
-    messages.push({ role: 'user', content: contentArray });
-  } else {
-    messages.push({ role: 'user', content: userContent });
-  }
-
   try {
-    const openai = new OpenAI({ apiKey });
-    console.log('[AI] Requesting response from OpenAI (model: gpt-4o-mini)...');
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
-      messages,
-      temperature: 0.7
+    const result = await providerRegistry.generate('openai', {
+      system: systemPrompt,
+      messages: buildMessagesArray(history, userContent),
+      images: imageParts
     });
-
-    if (response && response.choices && response.choices[0]?.message?.content) {
-      console.log('[AI] OpenAI -> SUCCESS');
-      return response.choices[0].message.content;
-    }
-  } catch (err) {
-    console.warn(`[AI] OpenAI -> FAILURE: ${err.message}`);
+    return result.text;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /**
- * Call OpenRouter / Copilot API with injected AI Memory context
+ * Call OpenRouter adapter via providerRegistry (compatibility wrapper)
  */
 async function callOpenRouter(prompt, history, docTexts, memoryContext = '') {
-  const apiKey = config.ai.openrouterApiKey;
-  if (!apiKey) return null;
+  if (!config.ai.openrouterApiKey) return null;
 
   let systemPrompt = 'You are an expert AI coding and analysis assistant.';
   if (memoryContext) {
     systemPrompt += `\n\n${memoryContext}`;
-  }
-
-  const messages = [
-    { role: 'system', content: systemPrompt }
-  ];
-
-  if (Array.isArray(history)) {
-    history.forEach(item => {
-      if (item.question) messages.push({ role: 'user', content: item.question });
-      if (item.answer) messages.push({ role: 'assistant', content: item.answer });
-    });
   }
 
   let userContent = prompt;
@@ -118,52 +76,25 @@ async function callOpenRouter(prompt, history, docTexts, memoryContext = '') {
     userContent = `${docTexts.join('\n\n')}\n\nUser Question: ${prompt || 'Please analyze the attached document(s).'}`;
   }
 
-  messages.push({ role: 'user', content: userContent });
-
-  const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
-  const model = 'meta-llama/llama-3.3-70b-instruct:free';
-
   try {
-    const res = await fetchWithTimeout(endpoint, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ model, messages })
-    }, 6000);
-
-    const data = await res.json();
-    if (data.choices && data.choices[0]?.message?.content) {
-      return data.choices[0].message.content;
-    }
-  } catch (err) {
-    console.warn('[OpenRouter API] Request timed out or failed:', err.message);
+    const result = await providerRegistry.generate('openrouter', {
+      system: systemPrompt,
+      messages: buildMessagesArray(history, userContent)
+    });
+    return result.text;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /**
- * Dedicated Groq generation function using official OpenAI-compatible API
- * Base URL: https://api.groq.com/openai/v1
- * Supports model hierarchy starting with preferred model openai/gpt-oss-120b
- * with automatic fallback to supported production Groq models (llama-3.3-70b-versatile, llama-3.1-8b-instant).
+ * Call Groq adapter via providerRegistry (compatibility wrapper)
  */
 async function callGroq(prompt, history, docTexts, imageParts, memoryContext = '', searchContext = '') {
-  const apiKey = config.ai.groqApiKey;
-  const isKeyPresent = !!apiKey;
-
-  if (!isKeyPresent) {
+  if (!config.ai.groqApiKey) {
     console.warn('[AI GROQ] GROQ_API_KEY is not configured or missing.');
     return null;
   }
-
-  // Preferred production Groq models to try in order
-  const groqModels = [
-    'openai/gpt-oss-120b',
-    'llama-3.3-70b-versatile',
-    'llama-3.1-8b-instant'
-  ];
 
   const currentDateStr = new Date().toISOString().split('T')[0];
   let systemPrompt = 'You are an intelligent AI assistant skilled in deep technical reasoning, document analysis, and problem-solving.';
@@ -176,17 +107,6 @@ async function callGroq(prompt, history, docTexts, imageParts, memoryContext = '
     systemPrompt += `\n\n${memoryContext}`;
   }
 
-  const messages = [
-    { role: 'system', content: systemPrompt }
-  ];
-
-  if (Array.isArray(history)) {
-    history.forEach(item => {
-      if (item.question) messages.push({ role: 'user', content: item.question });
-      if (item.answer) messages.push({ role: 'assistant', content: item.answer });
-    });
-  }
-
   let userContent = prompt;
   if (searchContext) {
     userContent = `--- REAL-TIME RETRIEVED NEWS & SEARCH RESULTS (Current Date: ${currentDateStr}) ---\n${searchContext}\n--- END RETRIEVED SEARCH RESULTS ---\n\nUser Question: "${prompt}"\n\nPlease answer the user question using ONLY the retrieved news sources above. Provide a structured, verified news response with dates and source links. If retrieved sources are insufficient or outdated, explicitly state that live current information could not be verified.`;
@@ -194,45 +114,15 @@ async function callGroq(prompt, history, docTexts, imageParts, memoryContext = '
     userContent = `${docTexts.join('\n\n')}\n\nUser Question: ${prompt || 'Please analyze the attached file(s).'}`;
   }
 
-  messages.push({ role: 'user', content: userContent });
-
   try {
-    const groqClient = new OpenAI({
-      apiKey,
-      baseURL: 'https://api.groq.com/openai/v1'
+    const result = await providerRegistry.generate('groq', {
+      system: systemPrompt,
+      messages: buildMessagesArray(history, userContent)
     });
-
-    for (const modelName of groqModels) {
-      try {
-        console.log(`[AI GROQ] Requesting response from Groq (model: ${modelName})...`);
-        const response = await groqClient.chat.completions.create({
-          model: modelName,
-          messages,
-          temperature: 0.7
-        });
-
-        if (response && response.choices && response.choices[0]?.message?.content) {
-          console.log(`[AI GROQ RESULT] success: true, model: ${modelName}`);
-          return response.choices[0].message.content;
-        }
-      } catch (modelErr) {
-        const statusCode = modelErr.status || modelErr.statusCode;
-        const errType = statusCode === 429 ? 'RATE_LIMIT_429' :
-                        statusCode === 401 || statusCode === 403 ? 'AUTH_ERROR' :
-                        statusCode === 404 ? 'MODEL_UNAVAILABLE' : 'PROVIDER_ERROR';
-        console.warn(`[AI GROQ RESULT] model: ${modelName}, success: false, type: ${errType}, HTTP status: ${statusCode || 'ERR'}, message: "${modelErr.message ? modelErr.message.substring(0, 150) : 'Error'}"`);
-
-        // If authentication error, do not retry other models with invalid key
-        if (errType === 'AUTH_ERROR') {
-          break;
-        }
-      }
-    }
-  } catch (err) {
-    console.warn(`[AI GROQ] Failure: ${err.message}`);
+    return result.text;
+  } catch {
+    return null;
   }
-
-  return null;
 }
 
 /**
@@ -449,34 +339,39 @@ export function generateNewsSearchQuery(prompt, history = []) {
 }
 
 /**
- * Format grounding source citations from Gemini groundingMetadata
- * @param {string} text
- * @param {Object} groundingMetadata
- * @returns {string}
+ * Call Google Gemini adapter via providerRegistry (compatibility wrapper)
  */
-function formatGroundingCitations(text, groundingMetadata) {
-  if (!text || !groundingMetadata) return text;
-
-  const chunks = groundingMetadata.groundingChunks || [];
-  const sources = [];
-  const seenUrls = new Set();
-
-  chunks.forEach((chunk, index) => {
-    if (chunk.web && chunk.web.uri) {
-      const url = chunk.web.uri;
-      const title = chunk.web.title || `Source ${index + 1}`;
-      if (!seenUrls.has(url)) {
-        seenUrls.add(url);
-        sources.push(`- [${title}](${url})`);
-      }
-    }
-  });
-
-  if (sources.length > 0) {
-    return `${text.trim()}\n\n---\n### 🌐 **Sources & Live References**:\n${sources.join('\n')}`;
+async function callGemini(prompt, history, docTexts, imageParts, memoryContext = '', enableGrounding = false, searchContext = '') {
+  if (!config.ai.geminiApiKey) {
+    console.warn('[AI GEMINI RESULT] success: false, error: "NO_VALID_GEMINI_API_KEY"');
+    return null;
   }
 
-  return text;
+  const currentDateStr = new Date().toISOString().split('T')[0];
+  let systemText = `System Instruction: You are an intelligent AI chatbot equipped with real-time news retrieval capabilities.\nToday's current date is ${currentDateStr}.\n\nSTRICT CURRENT NEWS RULES:\n1. You are answering a CURRENT INFORMATION / NEWS query.\n2. Use ONLY the retrieved sources for claims about current events.\n3. Do not use your pretrained memory to invent or update current facts.\n4. Do not treat TV channel overviews, media descriptions, or old Wikipedia articles as today's breaking news.\n5. Every factual claim must be backed by the retrieved search sources with dates where available.\n6. Format your answer as a clear, natural news summary (direct answer, key developments, dates, context, sources). Never output generic templates like 'Executive Overview & Analysis'.`;
+
+  if (memoryContext) {
+    systemText += `\n\n${memoryContext}`;
+  }
+
+  let fullPromptText = prompt;
+  if (searchContext) {
+    fullPromptText = `--- REAL-TIME RETRIEVED NEWS & SEARCH RESULTS (Current Date: ${currentDateStr}) ---\n${searchContext}\n--- END RETRIEVED SEARCH RESULTS ---\n\nUser Question: "${prompt}"\n\nPlease answer the user question using ONLY the retrieved news sources above. Provide a structured, verified news response with dates and source links. If retrieved sources are insufficient or outdated, explicitly state that live current information could not be verified.`;
+  } else if (docTexts.length > 0) {
+    fullPromptText = `${docTexts.join('\n\n')}\n\nUser Question: ${prompt || 'Please analyze the attached document(s) and provide key insights.'}`;
+  }
+
+  try {
+    const result = await providerRegistry.generate('gemini', {
+      system: systemText,
+      messages: buildMessagesArray(history, fullPromptText),
+      images: imageParts,
+      tools: enableGrounding ? [{ googleSearch: {} }] : null
+    });
+    return result.text;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -676,128 +571,6 @@ export async function fetchWebSearchResults(query) {
 
   console.log(`[Web Search Audit] query="${query}" -> returned ${combined.length} results (${newsResults.length} live news, ${backgroundResults.length} background)`);
   return combined;
-}
-
-/**
- * Call Google Gemini API with injected AI Memory context & Google Search Grounding support
- */
-async function callGemini(prompt, history, docTexts, imageParts, memoryContext = '', enableGrounding = false, searchContext = '') {
-  const apiKey = config.ai.geminiApiKey;
-  const isKeyPresent = !!apiKey;
-
-  console.log(`[AI GEMINI] callGemini invoked: grounding=${enableGrounding}, customSearch=${!!searchContext}`);
-  console.log(`[AI GEMINI] GEMINI_API_KEY present: ${isKeyPresent}, length: ${isKeyPresent ? apiKey.length : 0}`);
-
-  if (!isKeyPresent) {
-    console.warn('[AI GEMINI RESULT] success: false, error: "NO_VALID_GEMINI_API_KEY"');
-    return null;
-  }
-
-  // Preferred active Gemini models to try in order
-  const modelsToTry = [
-    'gemini-3.6-flash',
-    'gemini-3.5-flash',
-    'gemini-flash-latest',
-    'gemini-pro-latest'
-  ];
-
-  const currentDateStr = new Date().toISOString().split('T')[0];
-  let systemText = `System Instruction: You are an intelligent AI chatbot equipped with real-time news retrieval capabilities.\nToday's current date is ${currentDateStr}.\n\nSTRICT CURRENT NEWS RULES:\n1. You are answering a CURRENT INFORMATION / NEWS query.\n2. Use ONLY the retrieved sources for claims about current events.\n3. Do not use your pretrained memory to invent or update current facts.\n4. Do not treat TV channel overviews, media descriptions, or old Wikipedia articles as today's breaking news.\n5. Every factual claim must be backed by the retrieved search sources with dates where available.\n6. Format your answer as a clear, natural news summary (direct answer, key developments, dates, context, sources). Never output generic templates like 'Executive Overview & Analysis'.`;
-
-  if (memoryContext) {
-    systemText += `\n\n${memoryContext}`;
-  }
-
-  const contents = [
-    {
-      role: 'user',
-      parts: [{ text: systemText }]
-    },
-    {
-      role: 'model',
-      parts: [{ text: 'Understood! I will follow strict current news grounding rules, verify publication dates, rely strictly on retrieved live sources, and present accurate news updates.' }]
-    }
-  ];
-
-  if (Array.isArray(history) && history.length > 0) {
-    history.forEach((item) => {
-      if (item.question) contents.push({ role: 'user', parts: [{ text: item.question }] });
-      if (item.answer) contents.push({ role: 'model', parts: [{ text: item.answer }] });
-    });
-  }
-
-  const userParts = [];
-  let fullPromptText = prompt;
-
-  if (searchContext) {
-    fullPromptText = `--- REAL-TIME RETRIEVED NEWS & SEARCH RESULTS (Current Date: ${currentDateStr}) ---\n${searchContext}\n--- END RETRIEVED SEARCH RESULTS ---\n\nUser Question: "${prompt}"\n\nPlease answer the user question using ONLY the retrieved news sources above. Provide a structured, verified news response with dates and source links. If retrieved sources are insufficient or outdated, explicitly state that live current information could not be verified.`;
-  } else if (docTexts.length > 0) {
-    fullPromptText = `${docTexts.join('\n\n')}\n\nUser Question: ${prompt || 'Please analyze the attached document(s) and provide key insights.'}`;
-  }
-
-  userParts.push({ text: fullPromptText });
-  imageParts.forEach(img => userParts.push(img));
-  contents.push({ role: 'user', parts: userParts });
-
-  // Grounding Tool configuration
-  const sdkConfig = enableGrounding ? { tools: [{ googleSearch: {} }] } : {};
-
-  // 1. Try SDK call with official GoogleGenAI client
-  try {
-    const ai = new GoogleGenAI({ apiKey });
-    for (const modelName of modelsToTry) {
-      console.log(`[AI GEMINI] request started for model: ${modelName}`);
-      try {
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: contents,
-          config: sdkConfig
-        });
-
-        if (response && response.text) {
-          console.log(`[AI GEMINI RESULT] success: true, model: ${modelName}, HTTP status: 200`);
-          const metadata = response.candidates?.[0]?.groundingMetadata;
-          return formatGroundingCitations(response.text, metadata);
-        }
-      } catch (modelErr) {
-        const status = modelErr.status || modelErr.code || 'API_ERR';
-        console.warn(`[AI GEMINI RESULT] model: ${modelName}, success: false, HTTP status: ${status}, error message: "${modelErr.message.substring(0, 180)}..."`);
-      }
-    }
-  } catch (err) {
-    console.warn('[AI GEMINI RESULT] SDK initialization warning:', err.message);
-  }
-
-  // 2. Gemini REST API fallback with 6s timeout
-  for (const modelName of modelsToTry) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-      const payload = { contents };
-      if (enableGrounding) {
-        payload.tools = [{ googleSearch: {} }];
-      }
-
-      const res = await fetchWithTimeout(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      }, 6000);
-
-      const data = await res.json();
-      if (data.candidates && data.candidates[0]?.content?.parts[0]?.text) {
-        console.log(`[AI GEMINI RESULT] success: true (REST API), model: ${modelName}, HTTP status: ${res.status}`);
-        const text = data.candidates[0].content.parts[0].text;
-        const metadata = data.candidates[0].groundingMetadata;
-        return formatGroundingCitations(text, metadata);
-      } else if (data.error) {
-        console.warn(`[AI GEMINI RESULT] REST model: ${modelName}, success: false, HTTP status: ${data.error.code || res.status}, error message: "${data.error.message.substring(0, 180)}..."`);
-      }
-    } catch (err) {
-      console.warn(`[AI GEMINI RESULT] REST model ${modelName} fetch skipped: ${err.message}`);
-    }
-  }
-
-  return null;
 }
 
 /**
