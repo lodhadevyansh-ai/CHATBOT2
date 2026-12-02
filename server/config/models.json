@@ -1,0 +1,60 @@
+{
+  "gemini": {
+    "defaultModel": "gemini-3.6-flash",
+    "models": [
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-flash-latest",
+      "gemini-pro-latest"
+    ],
+    "restFallbackModel": "gemini-3.6-flash",
+    "timeoutMs": 6000,
+    "capabilities": {
+      "vision": true,
+      "searchGrounding": true,
+      "tools": false,
+      "streaming": false
+    }
+  },
+  "openai": {
+    "defaultModel": "gpt-4o-mini",
+    "models": [
+      "gpt-4o-mini"
+    ],
+    "capabilities": {
+      "vision": true,
+      "searchGrounding": false,
+      "tools": false,
+      "streaming": false
+    }
+  },
+  "groq": {
+    "defaultModel": "openai/gpt-oss-120b",
+    "models": [
+      "openai/gpt-oss-120b",
+      "llama-3.3-70b-versatile",
+      "llama-3.1-8b-instant"
+    ],
+    "baseURL": "https://api.groq.com/openai/v1",
+    "capabilities": {
+      "vision": false,
+      "searchGrounding": false,
+      "tools": false,
+      "streaming": false
+    }
+  },
+  "openrouter": {
+    "defaultModel": "meta-llama/llama-3.3-70b-instruct:free",
+    "models": [
+      "meta-llama/llama-3.3-70b-instruct:free"
+    ],
+    "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+    "timeoutMs": 6000,
+    "capabilities": {
+      "vision": false,
+      "searchGrounding": false,
+      "tools": false,
+      "streaming": false
+    }
+  }
+}
