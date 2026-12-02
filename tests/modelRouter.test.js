@@ -49,7 +49,7 @@ function buildTestRouter({ providers = {}, failureThreshold = 3, cooldownMs = 30
   }
 
   const breaker = createCircuitBreaker({ failureThreshold, cooldownMs, now: clock });
-  const router = createModelRouter({ registry, modelConfig, circuitBreaker: breaker });
+  const router = createModelRouter({ registry, modelConfig, circuitBreaker: breaker, maxRetries: 0 });
   return { router, breaker, providers: created };
 }
 

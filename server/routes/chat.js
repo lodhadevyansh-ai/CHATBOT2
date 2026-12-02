@@ -246,7 +246,10 @@ router.post(
         io.to(userRoom).emit('instant_message_received', {
           type: 'ai_response',
           response: aiResponse,
-          model: model || 'auto',
+          provider: result.provider ?? null,
+          model: result.model ?? (model || 'auto'),
+          usage: result.usage ?? null,
+          fallbackFrom: result.fallbackFrom ?? null,
           timestamp: new Date().toISOString(),
           newMemories: newMemories
         });
@@ -255,7 +258,11 @@ router.post(
       res.json({
         response: aiResponse,
         newMemories: newMemories,
-        totalMemoriesCount: userMemories.length
+        totalMemoriesCount: userMemories.length,
+        provider: result.provider ?? null,
+        model: result.model ?? null,
+        usage: result.usage ?? null,
+        fallbackFrom: result.fallbackFrom ?? null
       });
     } catch (err) {
       const userRoom = !req.isGuest && req.user?.id ? getUserRoom(req.user.id) : null;

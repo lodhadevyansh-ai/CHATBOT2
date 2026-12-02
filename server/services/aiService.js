@@ -491,7 +491,15 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
         if (targetLanguage && targetLanguage !== 'en' && targetLanguage !== 'auto') {
           finalToolResponse = await translateText(toolResult, targetLanguage);
         }
-        return { response: finalToolResponse, newMemories: [], userMemories };
+        return {
+          response: finalToolResponse,
+          newMemories: [],
+          userMemories,
+          provider: 'tool',
+          model: 'local-tool',
+          usage: null,
+          fallbackFrom: null
+        };
       }
     }
 
@@ -523,6 +531,12 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
     let aiResult = null;
     let responseSource = 'Unknown';
     let routingError = null;
+    let responseMeta = {
+      provider: null,
+      model: null,
+      usage: null,
+      fallbackFrom: null
+    };
 
     // PATH B: Real-Time Search Routing Pipeline
     if (isCurrentInfo) {
@@ -544,6 +558,12 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
             tools: [{ googleSearch: {} }]
           });
           aiResult = groundedRes.text;
+          responseMeta = {
+            provider: groundedRes.provider || null,
+            model: groundedRes.model || null,
+            usage: groundedRes.usage || null,
+            fallbackFrom: groundedRes.fallbackFrom ?? null
+          };
           responseSource = `Search Grounding (${groundedRes.provider}:${groundedRes.model})`;
           console.log(`[AI] ${groundedRes.provider} Search Grounding -> SUCCESS`);
         } catch {
@@ -578,6 +598,12 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
               isSearchGrounded: true
             });
             aiResult = synthRes.text;
+            responseMeta = {
+              provider: synthRes.provider || null,
+              model: synthRes.model || null,
+              usage: synthRes.usage || null,
+              fallbackFrom: synthRes.fallbackFrom ?? null
+            };
             responseSource = `Web Search + ${synthRes.provider}:${synthRes.model} Synthesis`;
             console.log(`[AI] ${synthRes.provider} Web Search Synthesis -> SUCCESS`);
           } catch (err) {
@@ -602,6 +628,12 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
           isSearchGrounded: false
         });
         aiResult = genRes.text;
+        responseMeta = {
+          provider: genRes.provider || null,
+          model: genRes.model || null,
+          usage: genRes.usage || null,
+          fallbackFrom: genRes.fallbackFrom ?? null
+        };
         responseSource = genRes.fallbackFrom
           ? `${genRes.provider}:${genRes.model} (Fallback from ${genRes.fallbackFrom})`
           : `${genRes.provider}:${genRes.model} Standard Generation`;
@@ -619,7 +651,8 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
         return {
           response: `⚠️ **AI Service Notice**: ${routingError.message}`,
           newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
-          userMemories
+          userMemories,
+          ...responseMeta
         };
       }
 
@@ -633,7 +666,8 @@ I couldn't verify reliable current information for this query right now. The liv
 
 To ensure accuracy and prevent providing outdated or fabricated answers, I cannot verify the current real-time status right now. Please check your API provider quotas or try again in a few moments.`,
           newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
-          userMemories
+          userMemories,
+          ...responseMeta
         };
       } else {
         console.log(`[AI FALLBACK] getSmartOfflineResponse invoked: false (reason: "Normal query transparent AI Service error boundary")`);
@@ -650,7 +684,8 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
 
 **Action Required**: Please check your API key quotas in [Google AI Studio](https://aistudio.google.dev/), [OpenAI Platform](https://platform.openai.com/), or [Groq Console](https://console.groq.com/) or try again in a short moment.`,
           newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
-          userMemories
+          userMemories,
+          ...responseMeta
         };
       }
     }
@@ -671,7 +706,8 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
     return {
       response: aiResult,
       newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
-      userMemories
+      userMemories,
+      ...responseMeta
     };
   })();
 }
