@@ -1,5 +1,14 @@
 import mongoose from 'mongoose';
 
+const analyticsUsageSchema = new mongoose.Schema(
+  {
+    promptTokens: { type: Number, default: null, min: 0 },
+    completionTokens: { type: Number, default: null, min: 0 },
+    totalTokens: { type: Number, default: null, min: 0 }
+  },
+  { _id: false }
+);
+
 const analyticsEventSchema = new mongoose.Schema(
   {
     userId: {
@@ -11,10 +20,28 @@ const analyticsEventSchema = new mongoose.Schema(
       type: String,
       default: null
     },
+    conversationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Conversation',
+      default: null
+    },
+    messageId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Message',
+      default: null
+    },
+    generationId: {
+      type: String,
+      default: undefined
+    },
     type: {
       type: String,
       required: true,
       enum: ['message', 'signup', 'feature', 'error']
+    },
+    requestType: {
+      type: String,
+      default: null
     },
     provider: {
       type: String,
@@ -22,6 +49,14 @@ const analyticsEventSchema = new mongoose.Schema(
     },
     model: {
       type: String,
+      default: null
+    },
+    fallbackFrom: {
+      type: String,
+      default: null
+    },
+    usage: {
+      type: analyticsUsageSchema,
       default: null
     },
     command: {
@@ -59,6 +94,8 @@ const analyticsEventSchema = new mongoose.Schema(
 analyticsEventSchema.index({ createdAt: -1 });
 analyticsEventSchema.index({ type: 1, createdAt: -1 });
 analyticsEventSchema.index({ userId: 1, createdAt: -1 });
+analyticsEventSchema.index({ provider: 1, createdAt: -1 });
+analyticsEventSchema.index({ generationId: 1 }, { unique: true, sparse: true });
 analyticsEventSchema.index({ legacyId: 1 }, { unique: true, sparse: true });
 
 const AnalyticsEvent =

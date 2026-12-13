@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express from 'express';
 import mongoose from 'mongoose';
 import { config } from '../config/index.js';
@@ -66,7 +67,12 @@ function buildQAPairs(messages = [], attachmentMap = new Map()) {
         question: m.content || '',
         answer: hasAnswer ? (next.content || '') : '',
         attachments,
-        timestamp: m.createdAt
+        timestamp: m.createdAt,
+        ...(hasAnswer && next.provider ? { provider: next.provider } : {}),
+        ...(hasAnswer && next.model ? { model: next.model } : {}),
+        ...(hasAnswer && next.fallbackFrom ? { fallbackFrom: next.fallbackFrom } : {}),
+        ...(hasAnswer && typeof next.latencyMs === 'number' ? { latencyMs: next.latencyMs } : {}),
+        ...(hasAnswer && next.usage ? { usage: next.usage } : {})
       });
       if (hasAnswer) i += 1;
     } else if (m.role === 'assistant') {
@@ -195,15 +201,17 @@ router.post(
     prompt: { type: 'string', maxLength: 50000 },
     history: { type: 'array', maxItems: 100 },
     attachments: { type: 'array', maxItems: 10 },
-    model: { type: 'string', maxLength: 32 },
+    model: { type: 'string', maxLength: 64 },
+    conversationId: { type: 'string', maxLength: 64 },
     targetLanguage: { type: 'string', maxLength: 32 },
     language: { type: 'string', maxLength: 32 }
   }),
   async (req, res) => {
     const io = req.app.get('io');
     const startTime = Date.now();
+    const generationId = crypto.randomUUID();
     try {
-      const { prompt, history, attachments, model, targetLanguage, language } = req.body;
+      const { prompt, history, attachments, model, conversationId, targetLanguage, language } = req.body;
       if (!prompt && (!attachments || attachments.length === 0)) {
         return res.status(400).json({ error: 'Prompt or attachment is required.' });
       }
@@ -226,19 +234,63 @@ router.post(
         chosenLang
       );
 
-      const latencyMs = Date.now() - startTime;
+      const latencyMs = Math.max(0, Date.now() - startTime);
       const aiResponse = typeof result === 'string' ? result : result.response;
       const newMemories = req.isGuest ? [] : (result.newMemories || []);
       const userMemories = req.isGuest ? [] : (result.userMemories || []);
+      const actualProvider = result?.provider ?? null;
+      const actualModel = result?.model ?? null;
+      const actualUsage = result?.usage ?? null;
+      const fallbackFrom = result?.fallbackFrom ?? null;
+      const generationSucceeded = Boolean(actualProvider);
+
+      // Optional single-pass message persistence when conversationId is provided by an authenticated user
+      let persistedConversationId = null;
+      let persistedAssistantMessageId = null;
+      if (!req.isGuest && conversationId && isMongoConnected() && mongoose.Types.ObjectId.isValid(conversationId)) {
+        const conv = await ConversationRepo.findByIdForUser(conversationId, req.user.id);
+        if (conv) {
+          persistedConversationId = conv._id;
+          await MessageRepo.create({
+            conversationId: conv._id,
+            userId: req.user.id,
+            role: 'user',
+            content: prompt || ''
+          });
+          const assistantMsg = await MessageRepo.create({
+            conversationId: conv._id,
+            userId: req.user.id,
+            role: 'assistant',
+            content: aiResponse || '',
+            provider: actualProvider,
+            model: actualModel,
+            fallbackFrom,
+            generationId,
+            latencyMs,
+            usage: actualUsage
+          });
+          persistedAssistantMessageId = assistantMsg._id;
+          await ConversationRepo.touchOnNewMessage(conv._id, req.user.id, 2);
+        }
+      }
 
       const detectedCmd = (prompt && prompt.trim().startsWith('/')) ? prompt.trim().split(' ')[0] : null;
-      analyticsService.trackMessage({
+      // Safely await analytics persistence; DB failure never fails a successful chat generation
+      await analyticsService.trackGeneration({
+        generationId,
         userId: analyticsUserId,
         isGuest: req.isGuest,
-        model: model || 'auto',
+        conversationId: persistedConversationId,
+        messageId: persistedAssistantMessageId,
+        provider: actualProvider,
+        model: actualModel,
+        fallbackFrom,
+        usage: actualUsage,
         latencyMs,
         command: detectedCmd,
-        language: chosenLang
+        language: chosenLang,
+        requestType: actualProvider === 'tool' ? 'tool' : 'chat',
+        status: generationSucceeded ? 'ok' : 'error'
       });
 
       if (io && userRoom) {
@@ -246,10 +298,12 @@ router.post(
         io.to(userRoom).emit('instant_message_received', {
           type: 'ai_response',
           response: aiResponse,
-          provider: result.provider ?? null,
-          model: result.model ?? (model || 'auto'),
-          usage: result.usage ?? null,
-          fallbackFrom: result.fallbackFrom ?? null,
+          generationId,
+          provider: actualProvider,
+          model: actualModel,
+          usage: actualUsage,
+          fallbackFrom,
+          latencyMs,
           timestamp: new Date().toISOString(),
           newMemories: newMemories
         });
@@ -259,10 +313,13 @@ router.post(
         response: aiResponse,
         newMemories: newMemories,
         totalMemoriesCount: userMemories.length,
-        provider: result.provider ?? null,
-        model: result.model ?? null,
-        usage: result.usage ?? null,
-        fallbackFrom: result.fallbackFrom ?? null
+        generationId,
+        provider: actualProvider,
+        model: actualModel,
+        usage: actualUsage,
+        fallbackFrom,
+        latencyMs,
+        ...(persistedAssistantMessageId ? { messageId: persistedAssistantMessageId.toString() } : {})
       });
     } catch (err) {
       const userRoom = !req.isGuest && req.user?.id ? getUserRoom(req.user.id) : null;
@@ -566,14 +623,20 @@ router.post(
   validateBody({
     question: { type: 'string', maxLength: 50000 },
     answer: { type: 'string', maxLength: 100000 },
-    attachments: { type: 'array', maxItems: 10 }
+    attachments: { type: 'array', maxItems: 10 },
+    provider: { type: 'string', maxLength: 64 },
+    model: { type: 'string', maxLength: 128 },
+    fallbackFrom: { type: 'string', maxLength: 64 },
+    generationId: { type: 'string', maxLength: 128 },
+    latencyMs: { type: 'number', min: 0 },
+    usage: { type: 'object' }
   }),
   async (req, res) => {
     if (!isMongoConnected()) {
       return res.status(503).json({ error: 'Database temporarily unavailable.' });
     }
     try {
-      const { question, answer, attachments } = req.body;
+      const { question, answer, attachments, provider, model, fallbackFrom, generationId, latencyMs, usage } = req.body;
       if (!question && (!attachments || attachments.length === 0)) {
         return res.status(400).json({ error: 'Question or attachment is required.' });
       }
@@ -616,7 +679,13 @@ router.post(
           conversationId: conv._id,
           userId: req.user.id,
           role: 'assistant',
-          content: answer
+          content: answer,
+          provider: provider || null,
+          model: model || null,
+          fallbackFrom: fallbackFrom || null,
+          generationId,
+          latencyMs: typeof latencyMs === 'number' ? latencyMs : null,
+          usage: usage || null
         });
         incCount = 2;
       }
@@ -725,6 +794,24 @@ router.delete('/conversations', requireAuth, async (req, res) => {
     res.status(500).json({ error: 'Failed to clear conversations.' });
   }
 });
+
+// GET /api/chat/usage - Authenticated user's own usage summary (never exposes other users' data)
+router.get(
+  '/usage',
+  requireAuth,
+  validateQuery({
+    timeRange: { type: 'string', enum: ['today', '7days', '30days', 'all'] }
+  }),
+  async (req, res) => {
+    try {
+      const data = await analyticsService.getUserUsage(req.user.id, req.query.timeRange || 'all');
+      res.json({ success: true, data });
+    } catch (err) {
+      console.error('Error fetching user usage:', err.message);
+      res.status(500).json({ error: 'Failed to retrieve usage statistics.' });
+    }
+  }
+);
 
 // --- Legacy / Backwards Compatible Endpoints (read-only over MongoDB) ---
 

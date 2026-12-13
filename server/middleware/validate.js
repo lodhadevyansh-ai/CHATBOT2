@@ -67,6 +67,21 @@ function validateObject(source, schema) {
       if (typeof value !== 'boolean') {
         errors.push(`${field} must be a boolean.`);
       }
+    } else if (rules.type === 'number') {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        errors.push(`${field} must be a finite number.`);
+        continue;
+      }
+      if (rules.min !== undefined && value < rules.min) {
+        errors.push(`${field} must be at least ${rules.min}.`);
+      }
+      if (rules.max !== undefined && value > rules.max) {
+        errors.push(`${field} must not exceed ${rules.max}.`);
+      }
+    } else if (rules.type === 'object') {
+      if (typeof value !== 'object' || Array.isArray(value)) {
+        errors.push(`${field} must be an object.`);
+      }
     }
   }
 
