@@ -18,7 +18,7 @@ import { EditIcon, PaperclipIcon, ImageIcon, PaletteIcon, GlobeIcon, CodeIcon, P
 import {
   streamChatResponse,
   appendTokenToMessage,
-  finalizeStreamedMessage,
+  reconcilePersistedMessages,
   markMessageStopped
 } from './utils/streamChat'
 import './App.css'
@@ -1478,8 +1478,8 @@ function App() {
     inputText,
     attachments = [],
     historyContext = [],
-    assistantMsgId,
-    persistConversation = true
+    userMsgId = null,
+    assistantMsgId
   }) => {
     // Cancel any prior active stream before starting a new one
     if (activeStreamControllerRef.current) {
@@ -1495,6 +1495,16 @@ function App() {
     const generateHeaders = {};
     if (token) generateHeaders['Authorization'] = `Bearer ${token}`;
 
+    const requestBody = {
+      prompt: inputText,
+      history: historyContext,
+      attachments,
+      model: selectedModel,
+      targetLanguage: selectedLanguage,
+      idempotencyKey: generateId(),
+      ...(token && activeConvId ? { conversationId: activeConvId } : {})
+    };
+
     let finalResponse = '';
     let finalMeta = {};
     let wasAborted = false;
@@ -1504,13 +1514,7 @@ function App() {
         url: '/api/chat/generate/stream',
         fallbackUrl: '/api/chat/generate',
         headers: generateHeaders,
-        body: {
-          prompt: inputText,
-          history: historyContext,
-          attachments,
-          model: selectedModel,
-          targetLanguage: selectedLanguage
-        },
+        body: requestBody,
         signal: controller.signal,
         onToken: (delta) => {
           if (controller.signal.aborted) return;
@@ -1553,59 +1557,30 @@ function App() {
       return;
     }
 
-    setChatMessages((prev) => finalizeStreamedMessage(prev, assistantMsgId, finalResponse, finalMeta));
+    // Reconcile optimistic frontend IDs with server-persisted message IDs (single-pass persistence)
+    const reconciledAssistantId = finalMeta?.assistantMessage?.id || finalMeta?.messageId || assistantMsgId;
+    setChatMessages((prev) =>
+      reconcilePersistedMessages(prev, {
+        tempUserMsgId: userMsgId,
+        tempAssistantMsgId: assistantMsgId,
+        userMessage: finalMeta?.userMessage || null,
+        assistantMessage: finalMeta?.assistantMessage || null,
+        finalResponse,
+        metadata: finalMeta
+      })
+    );
 
     // If Auto Speak is enabled, automatically speak response
     if (autoSpeak && finalResponse) {
-      handleSpeakMessage(finalResponse, assistantMsgId);
+      handleSpeakMessage(finalResponse, reconciledAssistantId);
     }
 
-    // Save to server if logged in
-    if (persistConversation && token) {
-      try {
-        let endpoint = '/api/chat/conversations';
-        let currentConvId = activeConvId;
-
-        if (currentConvId) {
-          endpoint = `/api/chat/conversations/${currentConvId}/messages`;
-        } else {
-          // Create new chat and add first message
-          const title = inputText.trim()
-            ? (inputText.substring(0, 30) + (inputText.length > 30 ? '...' : ''))
-            : (attachments[0] ? `File: ${attachments[0].name}` : 'New Chat');
-
-          const createRes = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`
-            },
-            body: JSON.stringify({ title })
-          });
-          const createData = await createRes.json();
-          currentConvId = createData.conversation.id;
-          setActiveConvId(currentConvId);
-          endpoint = `/api/chat/conversations/${currentConvId}/messages`;
-        }
-
-        await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify({
-            question: inputText,
-            answer: finalResponse,
-            attachments: attachments
-          })
-        });
-
-        // Refresh conversations list to update titles/timestamps
-        fetchConversations(token, searchQuery);
-      } catch (err) {
-        console.error('Failed to save message to server:', err);
+    // Update active conversation state and refresh sidebar list from server-persisted result
+    if (token && finalMeta?.conversationId) {
+      if (finalMeta.conversationId !== activeConvId) {
+        setActiveConvId(finalMeta.conversationId);
       }
+      fetchConversations(token, searchQuery);
     }
   };
 
@@ -1647,8 +1622,8 @@ function App() {
       inputText,
       attachments,
       historyContext,
-      assistantMsgId,
-      persistConversation: true
+      userMsgId: userMsg.id,
+      assistantMsgId
     });
   };
 
@@ -1683,8 +1658,8 @@ function App() {
       inputText: prevUserMsg.message || '',
       attachments: prevUserMsg.attachments || [],
       historyContext,
-      assistantMsgId,
-      persistConversation: false
+      userMsgId: prevUserMsg.id,
+      assistantMsgId
     });
   };
 
