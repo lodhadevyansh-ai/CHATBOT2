@@ -16,7 +16,7 @@
       "searchGrounding": true,
       "longContext": true,
       "tools": false,
-      "streaming": false
+      "streaming": true
     }
   },
   "openai": {
@@ -31,7 +31,7 @@
       "searchGrounding": false,
       "longContext": true,
       "tools": false,
-      "streaming": false
+      "streaming": true
     }
   },
   "groq": {
@@ -49,7 +49,7 @@
       "searchGrounding": false,
       "longContext": false,
       "tools": false,
-      "streaming": false
+      "streaming": true
     }
   },
   "openrouter": {

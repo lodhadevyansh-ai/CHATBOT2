@@ -662,3 +662,22 @@ html, body {
     padding: 6px 10px;
   }
 }
+
+/* Phase 2.9: Subtle streaming cursor & stopped generation notice */
+.streaming-cursor {
+  display: inline-block;
+  margin-left: 2px;
+  color: var(--accent-primary);
+  animation: streaming-blink 0.9s steps(2, start) infinite;
+}
+
+@keyframes streaming-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.15; }
+}
+
+.stopped-generation-notice {
+  margin-top: 6px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}

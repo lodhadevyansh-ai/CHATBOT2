@@ -15,6 +15,12 @@ import { AnalyticsDashboardModal } from './components/AnalyticsDashboardModal'
 import { GlobalSearchModal } from './components/GlobalSearchModal'
 import { socketManager } from './socket'
 import { EditIcon, PaperclipIcon, ImageIcon, PaletteIcon, GlobeIcon, CodeIcon, PromptIcon, MicIcon, SendIcon, StopIcon } from './components/Icons'
+import {
+  streamChatResponse,
+  appendTokenToMessage,
+  finalizeStreamedMessage,
+  markMessageStopped
+} from './utils/streamChat'
 import './App.css'
 
 const generateId = () => {
@@ -662,7 +668,7 @@ function FileBadge({ attachment }) {
   );
 }
 
-function ChatMessage({ message, sender, user, attachments, msgId, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, isTranslating, selectedLanguage }) {
+function ChatMessage({ message, sender, user, attachments, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
   return (
     <div className={sender === 'user' ? 'chat-message-user' : 'chat-message-robot'}>
       {sender === 'robot' && (<img src={RobotProfileImage} className="chat-message-profile" alt="Robot Profile" />)}
@@ -675,7 +681,13 @@ function ChatMessage({ message, sender, user, attachments, msgId, onSpeak, onSto
           </div>
         )}
         <FormattedMessage text={message} onOpenLightbox={onOpenLightbox} />
-        {sender === 'robot' && message !== '__loading__' && (
+        {sender === 'robot' && isStreaming && message !== '__loading__' && (
+          <span className="streaming-cursor" aria-label="Streaming response">▍</span>
+        )}
+        {sender === 'robot' && stopped && (
+          <div className="stopped-generation-notice">⏹️ Generation stopped</div>
+        )}
+        {sender === 'robot' && message !== '__loading__' && !isStreaming && (
           <div className="message-voice-toolbar">
             {isSpeaking ? (
               <button
@@ -711,6 +723,17 @@ function ChatMessage({ message, sender, user, attachments, msgId, onSpeak, onSto
             >
               {isTranslating ? '⏳ Translating...' : '🌐 Translate to English'}
             </button>
+
+            {canRegenerate && onRegenerate && (
+              <button
+                type="button"
+                className="btn-read-aloud"
+                onClick={() => onRegenerate(msgId)}
+                title="Regenerate response"
+              >
+                🔄 Regenerate
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -765,7 +788,7 @@ function TypingIndicator({ isBotTyping, typingUsers }) {
   );
 }
 
-function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, speakingMsgId, isBotTyping, typingUsers, onSelectPrompt, onOpenPromptLibrary, onOpenCodeAssistant, onOpenLightbox, onTranslateMessage, translatingMsgId, selectedLanguage }) {
+function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, speakingMsgId, isBotTyping, typingUsers, onSelectPrompt, onOpenPromptLibrary, onOpenCodeAssistant, onOpenLightbox, onTranslateMessage, translatingMsgId, selectedLanguage, onRegenerate, isLoading }) {
   const chatMessagesRef = useRef(null);
   useEffect(() => {
     const containerElem = chatMessagesRef.current;
@@ -850,7 +873,8 @@ function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, s
         </div>
       )}
 
-      {chatMessages.map((chatMessage) => {
+      {chatMessages.map((chatMessage, index) => {
+        const isLatestRobotMessage = chatMessage.sender === 'robot' && index === chatMessages.length - 1;
         return (
           <ChatMessage
             key={chatMessage.id}
@@ -859,6 +883,8 @@ function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, s
             sender={chatMessage.sender}
             user={user}
             attachments={chatMessage.attachments}
+            isStreaming={Boolean(chatMessage.isStreaming)}
+            stopped={Boolean(chatMessage.stopped)}
             onSpeak={onSpeak}
             onStopSpeech={onStopSpeech}
             isSpeaking={speakingMsgId === chatMessage.id}
@@ -866,6 +892,8 @@ function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, s
             onTranslateMessage={onTranslateMessage}
             isTranslating={translatingMsgId === chatMessage.id}
             selectedLanguage={selectedLanguage}
+            onRegenerate={onRegenerate}
+            canRegenerate={isLatestRobotMessage && !isLoading}
           />
         );
       })}
@@ -903,6 +931,17 @@ function App() {
 
   const [isBottom, setIsBottom] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const activeStreamControllerRef = useRef(null);
+  const activeAssistantMsgIdRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (activeStreamControllerRef.current) {
+        activeStreamControllerRef.current.abort();
+        activeStreamControllerRef.current = null;
+      }
+    };
+  }, []);
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(localStorage.getItem('chatbot_token') || null);
   const [savedAccounts, setSavedAccounts] = useState(() => {
@@ -1322,6 +1361,12 @@ function App() {
   };
 
   const handleSelectConversation = (convId) => {
+    if (activeStreamControllerRef.current) {
+      activeStreamControllerRef.current.abort();
+      activeStreamControllerRef.current = null;
+      activeAssistantMsgIdRef.current = null;
+      setIsLoading(false);
+    }
     setActiveConvId(convId);
     if (token) {
       fetchSpecificConversation(convId, token);
@@ -1329,6 +1374,12 @@ function App() {
   };
 
   const handleNewChat = () => {
+    if (activeStreamControllerRef.current) {
+      activeStreamControllerRef.current.abort();
+      activeStreamControllerRef.current = null;
+      activeAssistantMsgIdRef.current = null;
+      setIsLoading(false);
+    }
     setActiveConvId(null);
     setChatMessages([]);
     handleStopSpeech();
@@ -1405,104 +1456,116 @@ function App() {
   };
 
   const handleStopGeneration = () => {
-    setIsLoading(false);
-    setChatMessages(prev => prev.filter(m => m.id !== 'loading-message' && m.message !== '__loading__'));
-  };
+    const controller = activeStreamControllerRef.current;
+    const targetMsgId = activeAssistantMsgIdRef.current;
+    activeStreamControllerRef.current = null;
+    activeAssistantMsgIdRef.current = null;
 
-  const handleSendMessage = async (inputText, attachments = []) => {
-    if (!inputText.trim() && attachments.length === 0) return;
-
-    handleStopSpeech();
-
-    const userMsg = {
-      message: inputText,
-      sender: 'user',
-      attachments: attachments,
-      id: generateId()
-    };
-
-    const newChatMessages = [...chatMessages, userMsg];
-    setChatMessages(newChatMessages);
-    setIsLoading(true);
-
-    const loadingChatMessages = [
-      ...newChatMessages,
-      {
-        message: '__loading__',
-        sender: 'robot',
-        id: 'loading-message'
-      }
-    ];
-    setChatMessages(loadingChatMessages);
-
-    // Fetch AI generated response from server
-    let response = '';
-    try {
-      const historyContext = chatMessages
-        .filter(m => m.message !== '__loading__')
-        .reduce((acc, curr, idx, arr) => {
-          if (curr.sender === 'user' && arr[idx + 1] && arr[idx + 1].sender === 'robot') {
-            acc.push({ question: curr.message, answer: arr[idx + 1].message });
-          }
-          return acc;
-        }, []);
-
-      const generateHeaders = { 'Content-Type': 'application/json' };
-      if (token) generateHeaders['Authorization'] = `Bearer ${token}`;
-
-      const aiRes = await fetch('/api/chat/generate', {
-        method: 'POST',
-        headers: generateHeaders,
-        body: JSON.stringify({
-          prompt: inputText,
-          history: historyContext,
-          attachments: attachments,
-          model: selectedModel,
-          targetLanguage: selectedLanguage
-        })
-      });
-
-      if (aiRes.ok) {
-        const data = await aiRes.json();
-        response = data.response;
-        if (Array.isArray(data.newMemories) && data.newMemories.length > 0) {
-          const memDetails = data.newMemories.map(m => `${m.key} = "${m.value}"`).join(', ');
-          setMemoryToast(`🧠 AI remembered: ${memDetails} (Saved to MongoDB)`);
-          setTimeout(() => setMemoryToast(null), 5000);
-          fetchMemories();
-        }
-      } else {
-        response = '⚠️ Server encountered an error processing your request. Please try again or check backend server logs.';
-      }
-    } catch (err) {
-      console.warn('AI generation endpoint failed:', err);
-      response = '⚠️ Network connection issue. Unable to communicate with AI server.';
+    if (controller) {
+      controller.abort();
     }
 
-    const robotMsgId = generateId();
-    const finalMessages = [
-      ...newChatMessages,
-      {
-        message: response,
-        sender: 'robot',
-        id: robotMsgId
-      }
-    ];
-
-    setChatMessages(finalMessages);
     setIsLoading(false);
+    setChatMessages((prev) => {
+      if (targetMsgId) {
+        return markMessageStopped(prev, targetMsgId);
+      }
+      return prev.filter((m) => m.id !== 'loading-message' && m.message !== '__loading__');
+    });
+  };
+
+  const runStreamedGeneration = async ({
+    inputText,
+    attachments = [],
+    historyContext = [],
+    assistantMsgId,
+    persistConversation = true
+  }) => {
+    // Cancel any prior active stream before starting a new one
+    if (activeStreamControllerRef.current) {
+      activeStreamControllerRef.current.abort();
+      activeStreamControllerRef.current = null;
+    }
+
+    const controller = new AbortController();
+    activeStreamControllerRef.current = controller;
+    activeAssistantMsgIdRef.current = assistantMsgId;
+    setIsLoading(true);
+
+    const generateHeaders = {};
+    if (token) generateHeaders['Authorization'] = `Bearer ${token}`;
+
+    let finalResponse = '';
+    let finalMeta = {};
+    let wasAborted = false;
+
+    try {
+      const result = await streamChatResponse({
+        url: '/api/chat/generate/stream',
+        fallbackUrl: '/api/chat/generate',
+        headers: generateHeaders,
+        body: {
+          prompt: inputText,
+          history: historyContext,
+          attachments,
+          model: selectedModel,
+          targetLanguage: selectedLanguage
+        },
+        signal: controller.signal,
+        onToken: (delta) => {
+          if (controller.signal.aborted) return;
+          setChatMessages((prev) => appendTokenToMessage(prev, assistantMsgId, delta));
+        },
+        onMetadata: (meta) => {
+          finalMeta = { ...finalMeta, ...(meta || {}) };
+        }
+      });
+
+      finalResponse = typeof result?.response === 'string' ? result.response : '';
+      finalMeta = { ...finalMeta, ...(result || {}) };
+
+      if (Array.isArray(finalMeta.newMemories) && finalMeta.newMemories.length > 0) {
+        const memDetails = finalMeta.newMemories.map((m) => `${m.key} = "${m.value}"`).join(', ');
+        setMemoryToast(`🧠 AI remembered: ${memDetails} (Saved to MongoDB)`);
+        setTimeout(() => setMemoryToast(null), 5000);
+        fetchMemories();
+      }
+    } catch (err) {
+      if (controller.signal.aborted || err?.aborted || err?.name === 'AbortError') {
+        wasAborted = true;
+      } else {
+        console.warn('AI generation stream failed:', err);
+        const partialText = typeof err?.partialText === 'string' ? err.partialText : '';
+        finalResponse = partialText
+          ? `${partialText}\n\n⚠️ Stream interrupted: ${err?.message || 'Unable to complete response.'}`
+          : '⚠️ Server encountered an error processing your request. Please try again or check backend server logs.';
+      }
+    } finally {
+      if (activeStreamControllerRef.current === controller) {
+        activeStreamControllerRef.current = null;
+        activeAssistantMsgIdRef.current = null;
+        setIsLoading(false);
+      }
+    }
+
+    if (wasAborted) {
+      setChatMessages((prev) => markMessageStopped(prev, assistantMsgId));
+      return;
+    }
+
+    setChatMessages((prev) => finalizeStreamedMessage(prev, assistantMsgId, finalResponse, finalMeta));
 
     // If Auto Speak is enabled, automatically speak response
-    if (autoSpeak) {
-      handleSpeakMessage(response, robotMsgId);
+    if (autoSpeak && finalResponse) {
+      handleSpeakMessage(finalResponse, assistantMsgId);
     }
 
     // Save to server if logged in
-    if (token) {
+    if (persistConversation && token) {
       try {
         let endpoint = '/api/chat/conversations';
         let currentConvId = activeConvId;
-        
+
         if (currentConvId) {
           endpoint = `/api/chat/conversations/${currentConvId}/messages`;
         } else {
@@ -1533,18 +1596,96 @@ function App() {
           },
           body: JSON.stringify({
             question: inputText,
-            answer: response,
+            answer: finalResponse,
             attachments: attachments
           })
         });
-        
+
         // Refresh conversations list to update titles/timestamps
         fetchConversations(token, searchQuery);
-        
       } catch (err) {
         console.error('Failed to save message to server:', err);
       }
     }
+  };
+
+  const handleSendMessage = async (inputText, attachments = []) => {
+    if (!inputText.trim() && attachments.length === 0) return;
+
+    handleStopSpeech();
+
+    const userMsg = {
+      message: inputText,
+      sender: 'user',
+      attachments: attachments,
+      id: generateId()
+    };
+
+    const assistantMsgId = generateId();
+    const historyContext = chatMessages
+      .filter((m) => m.message !== '__loading__')
+      .reduce((acc, curr, idx, arr) => {
+        if (curr.sender === 'user' && arr[idx + 1] && arr[idx + 1].sender === 'robot') {
+          acc.push({ question: curr.message, answer: arr[idx + 1].message });
+        }
+        return acc;
+      }, []);
+
+    setChatMessages([
+      ...chatMessages,
+      userMsg,
+      {
+        message: '__loading__',
+        sender: 'robot',
+        id: assistantMsgId,
+        isStreaming: true,
+        stopped: false
+      }
+    ]);
+
+    await runStreamedGeneration({
+      inputText,
+      attachments,
+      historyContext,
+      assistantMsgId,
+      persistConversation: true
+    });
+  };
+
+  const handleRegenerate = async (assistantMsgId) => {
+    const targetIdx = chatMessages.findIndex((m) => m.id === assistantMsgId && m.sender === 'robot');
+    if (targetIdx <= 0) return;
+
+    const prevUserMsg = chatMessages[targetIdx - 1];
+    if (!prevUserMsg || prevUserMsg.sender !== 'user') return;
+
+    handleStopSpeech();
+
+    const priorMessages = chatMessages.slice(0, targetIdx - 1);
+    const historyContext = priorMessages
+      .filter((m) => m.message !== '__loading__')
+      .reduce((acc, curr, idx, arr) => {
+        if (curr.sender === 'user' && arr[idx + 1] && arr[idx + 1].sender === 'robot') {
+          acc.push({ question: curr.message, answer: arr[idx + 1].message });
+        }
+        return acc;
+      }, []);
+
+    setChatMessages((prev) =>
+      prev.map((m) =>
+        m.id === assistantMsgId
+          ? { ...m, message: '__loading__', isStreaming: true, stopped: false }
+          : m
+      )
+    );
+
+    await runStreamedGeneration({
+      inputText: prevUserMsg.message || '',
+      attachments: prevUserMsg.attachments || [],
+      historyContext,
+      assistantMsgId,
+      persistConversation: false
+    });
   };
 
   const handleOpenAuth = (tab = 'login') => {
@@ -1794,6 +1935,8 @@ function App() {
             onTranslateMessage={handleTranslateMessage}
             translatingMsgId={translatingMsgId}
             selectedLanguage={selectedLanguage}
+            onRegenerate={handleRegenerate}
+            isLoading={isLoading}
           />
 
           {isBottom && (

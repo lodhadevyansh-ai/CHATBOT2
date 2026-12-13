@@ -22,7 +22,10 @@ async function routeWithContext({
   searchContext = '',
   isSearchGrounded = false,
   requiresSearch = false,
-  tools = null
+  tools = null,
+  stream = false,
+  onToken = null,
+  signal = null
 }) {
   const ctx = buildContext({
     prompt,
@@ -40,6 +43,9 @@ async function routeWithContext({
     messages: ctx.messages,
     images,
     tools,
+    stream,
+    onToken,
+    signal,
     requiresSearch,
     estimatedTokens: ctx.meta.estimatedTokens
   });
@@ -277,8 +283,34 @@ export async function fetchWebSearchResults(query, options = {}) {
  * @param {string} targetLanguage - Language code preference ('en', 'hi', 'fr', 'es', etc.)
  * @returns {Promise<{ response: string, newMemories: Array, totalMemories: Array }>}
  */
-export function generateAIResponse(prompt, history = [], attachments = [], modelProvider = 'auto', userId = 'default_user', targetLanguage = 'en') {
+export function generateAIResponse(
+  prompt,
+  history = [],
+  attachments = [],
+  modelProvider = 'auto',
+  userId = 'default_user',
+  targetLanguage = 'en',
+  options = {}
+) {
+  const { stream = false, onToken = null, signal = null } = options || {};
+  let streamedAnyChunk = false;
+  const wrappedOnToken = typeof onToken === 'function'
+    ? (delta) => {
+        if (typeof delta === 'string' && delta.length > 0) {
+          streamedAnyChunk = true;
+          onToken(delta);
+        }
+      }
+    : null;
+
   return (async () => {
+    if (signal?.aborted) {
+      const abortErr = new Error('Request aborted by client.');
+      abortErr.code = 'ABORTED';
+      abortErr.callerAborted = true;
+      throw abortErr;
+    }
+
     console.log(`\n[CHAT DEBUG] prompt: "${prompt}"`);
     console.log(`[CHAT DEBUG] model: "${modelProvider}"`);
     console.log(`[CHAT DEBUG] userId: "${userId}"`);
@@ -302,6 +334,9 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
         if (targetLanguage && targetLanguage !== 'en' && targetLanguage !== 'auto') {
           finalToolResponse = await translateText(toolResult, targetLanguage);
         }
+        if (stream && wrappedOnToken) {
+          wrappedOnToken(finalToolResponse);
+        }
         return {
           response: finalToolResponse,
           newMemories: [],
@@ -309,7 +344,8 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
           provider: 'tool',
           model: 'local-tool',
           usage: null,
-          fallbackFrom: null
+          fallbackFrom: null,
+          streamed: false
         };
       }
     }
@@ -321,6 +357,13 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
         ? Promise.all(attachments.map(att => parseAttachment(att)))
         : Promise.resolve([])
     ]);
+
+    if (signal?.aborted) {
+      const abortErr = new Error('Request aborted by client.');
+      abortErr.code = 'ABORTED';
+      abortErr.callerAborted = true;
+      throw abortErr;
+    }
 
     const memoryExtractionPromise = extractMemoriesFromPrompt(prompt, userId).catch(() => []);
     const langInstruction = getLanguageSystemInstruction(targetLanguage);
@@ -346,7 +389,8 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
       provider: null,
       model: null,
       usage: null,
-      fallbackFrom: null
+      fallbackFrom: null,
+      streamed: false
     };
 
     // PATH B: Real-Time Search Routing Pipeline
@@ -366,18 +410,25 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
             languageInstruction: langInstruction,
             isSearchGrounded: true,
             requiresSearch: true,
-            tools: [{ googleSearch: {} }]
+            tools: [{ googleSearch: {} }],
+            stream,
+            onToken: wrappedOnToken,
+            signal
           });
           aiResult = groundedRes.text;
           responseMeta = {
             provider: groundedRes.provider || null,
             model: groundedRes.model || null,
             usage: groundedRes.usage || null,
-            fallbackFrom: groundedRes.fallbackFrom ?? null
+            fallbackFrom: groundedRes.fallbackFrom ?? null,
+            streamed: Boolean(groundedRes.streamed)
           };
           responseSource = `Search Grounding (${groundedRes.provider}:${groundedRes.model})`;
           console.log(`[AI] ${groundedRes.provider} Search Grounding -> SUCCESS`);
-        } catch {
+        } catch (err) {
+          if (signal?.aborted || err?.callerAborted || err?.partialOutput || streamedAnyChunk) {
+            throw err;
+          }
           console.warn(`[AI] Native Search Grounding -> FAILURE / Unavailable`);
         }
       }
@@ -388,8 +439,15 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
         const searchQuery = generateNewsSearchQuery(prompt, history);
         console.log(`[Real-Time Pipeline] generated_news_search_query="${searchQuery}"`);
 
-        const searchResults = await fetchWebSearchResults(searchQuery);
+        const searchResults = await fetchWebSearchResults(searchQuery, { signal });
         console.log(`[Real-Time Pipeline] fallback_results=${searchResults ? searchResults.length : 0}`);
+
+        if (signal?.aborted) {
+          const abortErr = new Error('Request aborted by client.');
+          abortErr.code = 'ABORTED';
+          abortErr.callerAborted = true;
+          throw abortErr;
+        }
 
         if (searchResults && searchResults.length > 0) {
           const formattedContext = searchResults.map((r, i) =>
@@ -406,18 +464,25 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
               memories: userMemories,
               languageInstruction: langInstruction,
               searchContext: formattedContext,
-              isSearchGrounded: true
+              isSearchGrounded: true,
+              stream,
+              onToken: wrappedOnToken,
+              signal
             });
             aiResult = synthRes.text;
             responseMeta = {
               provider: synthRes.provider || null,
               model: synthRes.model || null,
               usage: synthRes.usage || null,
-              fallbackFrom: synthRes.fallbackFrom ?? null
+              fallbackFrom: synthRes.fallbackFrom ?? null,
+              streamed: Boolean(synthRes.streamed)
             };
             responseSource = `Web Search + ${synthRes.provider}:${synthRes.model} Synthesis`;
             console.log(`[AI] ${synthRes.provider} Web Search Synthesis -> SUCCESS`);
           } catch (err) {
+            if (signal?.aborted || err?.callerAborted || err?.partialOutput || streamedAnyChunk) {
+              throw err;
+            }
             routingError = err;
             console.warn(`[AI] Web Search Synthesis -> FAILURE (${err.code || 'ERROR'})`);
           }
@@ -436,19 +501,26 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
           images: imageParts,
           memories: userMemories,
           languageInstruction: langInstruction,
-          isSearchGrounded: false
+          isSearchGrounded: false,
+          stream,
+          onToken: wrappedOnToken,
+          signal
         });
         aiResult = genRes.text;
         responseMeta = {
           provider: genRes.provider || null,
           model: genRes.model || null,
           usage: genRes.usage || null,
-          fallbackFrom: genRes.fallbackFrom ?? null
+          fallbackFrom: genRes.fallbackFrom ?? null,
+          streamed: Boolean(genRes.streamed)
         };
         responseSource = genRes.fallbackFrom
           ? `${genRes.provider}:${genRes.model} (Fallback from ${genRes.fallbackFrom})`
           : `${genRes.provider}:${genRes.model} Standard Generation`;
       } catch (err) {
+        if (signal?.aborted || err?.callerAborted || err?.partialOutput || streamedAnyChunk) {
+          throw err;
+        }
         routingError = err;
         console.warn(`[AI Router] Generation failed (${err.code || 'ERROR'}): ${err.message}`);
       }
@@ -459,8 +531,10 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
       const newlySavedMemories = await memoryExtractionPromise;
 
       if (routingError && (routingError.code === 'INVALID_MODEL' || routingError.code === 'CAPABILITY_NOT_SUPPORTED')) {
+        const noticeText = `⚠️ **AI Service Notice**: ${routingError.message}`;
+        if (stream && wrappedOnToken) wrappedOnToken(noticeText);
         return {
-          response: `⚠️ **AI Service Notice**: ${routingError.message}`,
+          response: noticeText,
           newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
           userMemories,
           ...responseMeta
@@ -469,20 +543,21 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
 
       if (isCurrentInfo) {
         console.log(`[AI FINAL] response source: Current Information Verification Notice`);
-        return {
-          response: `⚠️ **Current Information Verification Notice**:
+        const noticeText = `⚠️ **Current Information Verification Notice**:
 
 I couldn't verify reliable current information for this query right now. The live search results were insufficient or temporarily unavailable, and the AI providers were unable to process the request.
 
-To ensure accuracy and prevent providing outdated or fabricated answers, I cannot verify the current real-time status right now. Please check your API provider quotas or try again in a few moments.`,
+To ensure accuracy and prevent providing outdated or fabricated answers, I cannot verify the current real-time status right now. Please check your API provider quotas or try again in a few moments.`;
+        if (stream && wrappedOnToken) wrappedOnToken(noticeText);
+        return {
+          response: noticeText,
           newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
           userMemories,
           ...responseMeta
         };
       } else {
         console.log(`[AI FINAL] response source: AI Service Error Notice`);
-        return {
-          response: `⚠️ **AI Service Notice**:
+        const noticeText = `⚠️ **AI Service Notice**:
 
 All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were unable to complete this request at the moment.
 
@@ -491,7 +566,10 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
 - **OpenAI**: Service unavailable or API key quota limit reached.
 - **Groq**: Rate limit, quota exceeded, or service unavailable.
 
-**Action Required**: Please check your API key quotas in [Google AI Studio](https://aistudio.google.dev/), [OpenAI Platform](https://platform.openai.com/), or [Groq Console](https://console.groq.com/) or try again in a short moment.`,
+**Action Required**: Please check your API key quotas in [Google AI Studio](https://aistudio.google.dev/), [OpenAI Platform](https://platform.openai.com/), or [Groq Console](https://console.groq.com/) or try again in a short moment.`;
+        if (stream && wrappedOnToken) wrappedOnToken(noticeText);
+        return {
+          response: noticeText,
           newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
           userMemories,
           ...responseMeta
@@ -501,8 +579,8 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
 
     console.log(`[AI FINAL] response source: ${responseSource}`);
 
-    // Guarantee Multi-Language Translation into user's chosen target language
-    if (aiResult && targetLanguage && targetLanguage !== 'en' && targetLanguage !== 'auto') {
+    // Guarantee Multi-Language Translation for non-streamed responses into user's chosen target language
+    if (!streamedAnyChunk && aiResult && targetLanguage && targetLanguage !== 'en' && targetLanguage !== 'auto') {
       try {
         aiResult = await translateText(aiResult, targetLanguage);
       } catch (transErr) {
@@ -518,6 +596,26 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
       ...responseMeta
     };
   })();
+}
+
+/**
+ * Streaming wrapper around generateAIResponse (Phase 2.9).
+ * Emits incremental text deltas via onToken(delta) and respects AbortSignal.
+ */
+export function generateAIResponseStream(
+  prompt,
+  history = [],
+  attachments = [],
+  modelProvider = 'auto',
+  userId = 'default_user',
+  targetLanguage = 'en',
+  { onToken = null, signal = null } = {}
+) {
+  return generateAIResponse(prompt, history, attachments, modelProvider, userId, targetLanguage, {
+    stream: true,
+    onToken,
+    signal
+  });
 }
 
 /**
