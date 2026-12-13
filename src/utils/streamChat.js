@@ -91,6 +91,52 @@ export function finalizeStreamedMessage(messages, messageId, finalText, metadata
 }
 
 /**
+ * Pure state helper: reconcile optimistic user & assistant messages with server-persisted IDs
+ * and generation metadata returned by POST /api/chat/generate or POST /api/chat/generate/stream.
+ * Prevents duplicate messages and removes any need for a second client upload.
+ */
+export function reconcilePersistedMessages(
+  messages,
+  {
+    tempUserMsgId = null,
+    tempAssistantMsgId = null,
+    userMessage = null,
+    assistantMessage = null,
+    finalResponse = '',
+    metadata = {}
+  } = {}
+) {
+  const persistedUserId = userMessage?.id || null;
+  const persistedAssistantId = assistantMessage?.id || metadata?.messageId || null;
+
+  return messages.map((msg) => {
+    if (tempUserMsgId && msg.id === tempUserMsgId) {
+      return {
+        ...msg,
+        ...(persistedUserId ? { id: persistedUserId } : {})
+      };
+    }
+
+    if (tempAssistantMsgId && msg.id === tempAssistantMsgId) {
+      return {
+        ...msg,
+        ...(persistedAssistantId ? { id: persistedAssistantId } : {}),
+        message: finalResponse,
+        isStreaming: false,
+        stopped: false,
+        ...(metadata.provider ? { provider: metadata.provider } : {}),
+        ...(metadata.model ? { model: metadata.model } : {}),
+        ...(metadata.usage !== undefined ? { usage: metadata.usage } : {}),
+        ...(metadata.fallbackFrom ? { fallbackFrom: metadata.fallbackFrom } : {}),
+        ...(metadata.generationId ? { generationId: metadata.generationId } : {})
+      };
+    }
+
+    return msg;
+  });
+}
+
+/**
  * Pure state helper: mark an active assistant message as stopped/interrupted.
  * Removes an empty '__loading__' placeholder or preserves partial streamed text cleanly.
  */

@@ -14,6 +14,11 @@ import { generateAIImage } from '../services/imageService.js';
 import { translateText } from '../services/translationService.js';
 import { getUserMemories, saveMemory, deleteMemory, clearUserMemories } from '../services/memoryService.js';
 import { analyticsService } from '../services/analyticsService.js';
+import {
+  resolveOrValidateConversation,
+  findExistingGenerationPair,
+  persistMessagePairAtomic
+} from '../services/chatPersistenceService.js';
 import { getUserRoom } from '../socket/index.js';
 
 const router = express.Router();
@@ -219,7 +224,7 @@ router.post(
   }
 );
 
-// POST /api/chat/generate - Generate AI response (authenticated or rate-limited guest with no persistence)
+// POST /api/chat/generate - Generate AI response (authenticated: atomic server-side persistence; guest: rate-limited, no persistence)
 router.post(
   '/generate',
   uploadBodyParser,
@@ -231,17 +236,54 @@ router.post(
     attachments: { type: 'array', maxItems: 10 },
     model: { type: 'string', maxLength: 64 },
     conversationId: { type: 'string', maxLength: 64 },
+    idempotencyKey: { type: 'string', maxLength: 128 },
     targetLanguage: { type: 'string', maxLength: 32 },
     language: { type: 'string', maxLength: 32 }
   }),
   async (req, res) => {
     const io = req.app.get('io');
     const startTime = Date.now();
-    const generationId = crypto.randomUUID();
+    const { prompt, history, attachments, model, conversationId, idempotencyKey, targetLanguage, language } = req.body;
+    const generationId =
+      typeof idempotencyKey === 'string' && idempotencyKey.trim()
+        ? idempotencyKey.trim()
+        : crypto.randomUUID();
     try {
-      const { prompt, history, attachments, model, conversationId, targetLanguage, language } = req.body;
       if (!prompt && (!attachments || attachments.length === 0)) {
         return res.status(400).json({ error: 'Prompt or attachment is required.' });
+      }
+
+      // Pre-generation conversation validation & ownership check for authenticated users
+      if (!req.isGuest && conversationId) {
+        try {
+          await resolveOrValidateConversation({ userId: req.user.id, conversationId });
+        } catch (convErr) {
+          return res.status(convErr.status || 400).json({ error: convErr.message });
+        }
+      }
+
+      // Idempotent replay check when client supplies an explicit idempotencyKey
+      if (!req.isGuest && typeof idempotencyKey === 'string' && idempotencyKey.trim()) {
+        const existingPair = await findExistingGenerationPair({ generationId, userId: req.user.id });
+        if (existingPair) {
+          return res.json({
+            response: existingPair.assistantMessage.content,
+            newMemories: [],
+            totalMemoriesCount: 0,
+            generationId,
+            provider: existingPair.assistantMessage.provider,
+            model: existingPair.assistantMessage.model,
+            usage: existingPair.assistantMessage.usage,
+            fallbackFrom: existingPair.assistantMessage.fallbackFrom,
+            latencyMs: existingPair.assistantMessage.latencyMs ?? 0,
+            conversationId: existingPair.assistantMessage.conversationId,
+            conversationTitle: existingPair.conversation?.title || null,
+            userMessage: existingPair.userMessage,
+            assistantMessage: existingPair.assistantMessage,
+            messageId: existingPair.assistantMessage.id,
+            deduplicated: true
+          });
+        }
       }
 
       const persistenceUserId = req.isGuest ? null : req.user.id;
@@ -272,35 +314,36 @@ router.post(
       const fallbackFrom = result?.fallbackFrom ?? null;
       const generationSucceeded = Boolean(actualProvider);
 
-      // Optional single-pass message persistence when conversationId is provided by an authenticated user
-      let persistedConversationId = null;
-      let persistedAssistantMessageId = null;
-      if (!req.isGuest && conversationId && isMongoConnected() && mongoose.Types.ObjectId.isValid(conversationId)) {
-        const conv = await ConversationRepo.findByIdForUser(conversationId, req.user.id);
-        if (conv) {
-          persistedConversationId = conv._id;
-          await MessageRepo.create({
-            conversationId: conv._id,
+      // Server-side atomic persistence of user + assistant messages for authenticated users
+      let persisted = null;
+      if (!req.isGuest && generationSucceeded && isMongoConnected()) {
+        try {
+          persisted = await persistMessagePairAtomic({
             userId: req.user.id,
-            role: 'user',
-            content: prompt || ''
-          });
-          const assistantMsg = await MessageRepo.create({
-            conversationId: conv._id,
-            userId: req.user.id,
-            role: 'assistant',
-            content: aiResponse || '',
+            conversationId: conversationId || null,
+            userContent: prompt || '',
+            assistantContent: aiResponse || '',
+            attachments: attachments || [],
+            generationId,
             provider: actualProvider,
             model: actualModel,
             fallbackFrom,
-            generationId,
             latencyMs,
             usage: actualUsage
           });
-          persistedAssistantMessageId = assistantMsg._id;
-          await ConversationRepo.touchOnNewMessage(conv._id, req.user.id, 2);
+        } catch (persistErr) {
+          console.error('Error persisting chat messages:', persistErr?.code || 'PERSISTENCE_ERROR');
+          if (io && userRoom) {
+            io.to(userRoom).emit('bot_typing_stop');
+          }
+          return res.status(persistErr?.status || 500).json({ error: 'Failed to persist chat messages.' });
         }
       }
+
+      const persistedConversationId = persisted?.conversation?._id || null;
+      const persistedAssistantMessageId = persisted?.assistantMessage?.id
+        ? new mongoose.Types.ObjectId(persisted.assistantMessage.id)
+        : null;
 
       const detectedCmd = (prompt && prompt.trim().startsWith('/')) ? prompt.trim().split(' ')[0] : null;
       // Safely await analytics persistence; DB failure never fails a successful chat generation
@@ -347,7 +390,15 @@ router.post(
         usage: actualUsage,
         fallbackFrom,
         latencyMs,
-        ...(persistedAssistantMessageId ? { messageId: persistedAssistantMessageId.toString() } : {})
+        ...(persisted
+          ? {
+              conversationId: persisted.conversationId,
+              conversationTitle: persisted.conversation?.title || null,
+              userMessage: persisted.userMessage,
+              assistantMessage: persisted.assistantMessage,
+              messageId: persisted.assistantMessage.id
+            }
+          : {})
       });
     } catch (err) {
       const userRoom = !req.isGuest && req.user?.id ? getUserRoom(req.user.id) : null;
@@ -361,7 +412,7 @@ router.post(
   }
 );
 
-// POST /api/chat/generate/stream - Real-time SSE AI response streaming (Phase 2.9)
+// POST /api/chat/generate/stream - Real-time SSE AI response streaming with atomic server-side persistence (Phases 2.9 & 2.10)
 router.post(
   '/generate/stream',
   uploadBodyParser,
@@ -373,17 +424,30 @@ router.post(
     attachments: { type: 'array', maxItems: 10 },
     model: { type: 'string', maxLength: 64 },
     conversationId: { type: 'string', maxLength: 64 },
+    idempotencyKey: { type: 'string', maxLength: 128 },
     targetLanguage: { type: 'string', maxLength: 32 },
     language: { type: 'string', maxLength: 32 }
   }),
   async (req, res) => {
     const io = req.app.get('io');
     const startTime = Date.now();
-    const generationId = crypto.randomUUID();
-    const { prompt, history, attachments, model, conversationId, targetLanguage, language } = req.body;
+    const { prompt, history, attachments, model, conversationId, idempotencyKey, targetLanguage, language } = req.body;
+    const generationId =
+      typeof idempotencyKey === 'string' && idempotencyKey.trim()
+        ? idempotencyKey.trim()
+        : crypto.randomUUID();
 
     if (!prompt && (!attachments || attachments.length === 0)) {
       return res.status(400).json({ error: 'Prompt or attachment is required.' });
+    }
+
+    // Validate & authorize conversation BEFORE starting SSE stream
+    if (!req.isGuest && conversationId) {
+      try {
+        await resolveOrValidateConversation({ userId: req.user.id, conversationId });
+      } catch (convErr) {
+        return res.status(convErr.status || 400).json({ error: convErr.message });
+      }
     }
 
     const persistenceUserId = req.isGuest ? null : req.user.id;
@@ -447,6 +511,40 @@ router.post(
     });
 
     try {
+      // Idempotent replay check when client supplies an explicit idempotencyKey
+      if (!req.isGuest && typeof idempotencyKey === 'string' && idempotencyKey.trim()) {
+        const existingPair = await findExistingGenerationPair({ generationId, userId: req.user.id });
+        if (existingPair) {
+          const replayContent = existingPair.assistantMessage.content || '';
+          if (replayContent) {
+            sendEvent('token', { delta: replayContent });
+          }
+          const replayMeta = {
+            generationId,
+            provider: existingPair.assistantMessage.provider,
+            model: existingPair.assistantMessage.model,
+            usage: existingPair.assistantMessage.usage,
+            fallbackFrom: existingPair.assistantMessage.fallbackFrom,
+            latencyMs: existingPair.assistantMessage.latencyMs ?? 0,
+            streamed: false,
+            deduplicated: true,
+            newMemories: [],
+            totalMemoriesCount: 0,
+            conversationId: existingPair.assistantMessage.conversationId,
+            conversationTitle: existingPair.conversation?.title || null,
+            userMessage: existingPair.userMessage,
+            assistantMessage: existingPair.assistantMessage,
+            messageId: existingPair.assistantMessage.id
+          };
+          sendEvent('metadata', replayMeta);
+          sendEvent('done', { ...replayMeta, response: replayContent });
+          if (io && userRoom) {
+            io.to(userRoom).emit('bot_typing_stop');
+          }
+          return;
+        }
+      }
+
       const result = await generateAIResponseStream(
         prompt || '',
         history || [],
@@ -464,6 +562,14 @@ router.post(
         }
       );
 
+      // Do not persist or emit done if client cancelled/disconnected before completion
+      if (closed || abortController.signal.aborted) {
+        const abortErr = new Error('Client disconnected before stream completion.');
+        abortErr.code = 'ABORTED';
+        abortErr.callerAborted = true;
+        throw abortErr;
+      }
+
       const latencyMs = Math.max(0, Date.now() - startTime);
       const aiResponse = typeof result === 'string' ? result : result.response;
       const newMemories = req.isGuest ? [] : (result.newMemories || []);
@@ -475,35 +581,28 @@ router.post(
       const streamed = Boolean(result?.streamed);
       const generationSucceeded = Boolean(actualProvider);
 
-      // Optional single-pass message persistence when conversationId is provided by an authenticated user
-      let persistedConversationId = null;
-      let persistedAssistantMessageId = null;
-      if (!req.isGuest && conversationId && isMongoConnected() && mongoose.Types.ObjectId.isValid(conversationId)) {
-        const conv = await ConversationRepo.findByIdForUser(conversationId, req.user.id);
-        if (conv) {
-          persistedConversationId = conv._id;
-          await MessageRepo.create({
-            conversationId: conv._id,
-            userId: req.user.id,
-            role: 'user',
-            content: prompt || ''
-          });
-          const assistantMsg = await MessageRepo.create({
-            conversationId: conv._id,
-            userId: req.user.id,
-            role: 'assistant',
-            content: aiResponse || '',
-            provider: actualProvider,
-            model: actualModel,
-            fallbackFrom,
-            generationId,
-            latencyMs,
-            usage: actualUsage
-          });
-          persistedAssistantMessageId = assistantMsg._id;
-          await ConversationRepo.touchOnNewMessage(conv._id, req.user.id, 2);
-        }
+      // Atomic server-side persistence of user + assistant messages after successful completion
+      let persisted = null;
+      if (!req.isGuest && generationSucceeded && isMongoConnected()) {
+        persisted = await persistMessagePairAtomic({
+          userId: req.user.id,
+          conversationId: conversationId || null,
+          userContent: prompt || '',
+          assistantContent: aiResponse || '',
+          attachments: attachments || [],
+          generationId,
+          provider: actualProvider,
+          model: actualModel,
+          fallbackFrom,
+          latencyMs,
+          usage: actualUsage
+        });
       }
+
+      const persistedConversationId = persisted?.conversation?._id || null;
+      const persistedAssistantMessageId = persisted?.assistantMessage?.id
+        ? new mongoose.Types.ObjectId(persisted.assistantMessage.id)
+        : null;
 
       await analyticsService.trackGeneration({
         generationId,
@@ -532,7 +631,15 @@ router.post(
         streamed,
         newMemories,
         totalMemoriesCount: userMemories.length,
-        ...(persistedAssistantMessageId ? { messageId: persistedAssistantMessageId.toString() } : {})
+        ...(persisted
+          ? {
+              conversationId: persisted.conversationId,
+              conversationTitle: persisted.conversation?.title || null,
+              userMessage: persisted.userMessage,
+              assistantMessage: persisted.assistantMessage,
+              messageId: persisted.assistantMessage.id
+            }
+          : {})
       };
 
       sendEvent('metadata', metaPayload);
@@ -547,6 +654,7 @@ router.post(
     } catch (err) {
       const latencyMs = Math.max(0, Date.now() - startTime);
       const wasAborted = Boolean(closed || abortController.signal.aborted || err?.callerAborted || err?.code === 'ABORTED');
+      const isPersistenceErr = err?.code === 'PERSISTENCE_ERROR';
 
       // Record cancelled / failed stream with non-success status (never counted as successful generation)
       await analyticsService.trackGeneration({
@@ -574,7 +682,7 @@ router.post(
         console.error('Error streaming AI response:', err?.code || 'STREAM_ERROR');
         sendEvent('error', {
           generationId,
-          error: 'Failed to stream AI response.',
+          error: isPersistenceErr ? 'Failed to persist chat messages.' : 'Failed to stream AI response.',
           code: err?.code || 'STREAM_ERROR',
           partial: streamedText.length > 0
         });

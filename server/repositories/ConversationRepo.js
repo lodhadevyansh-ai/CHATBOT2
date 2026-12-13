@@ -1,18 +1,25 @@
 import Conversation from '../models/Conversation.js';
 
 export const ConversationRepo = {
-  async create(userId, { title = 'New Chat', legacyId } = {}) {
-    const doc = await Conversation.create({
+  async create(userId, { title = 'New Chat', legacyId } = {}, options = {}) {
+    const payload = {
       userId,
       title: String(title || 'New Chat').trim() || 'New Chat',
       ...(legacyId ? { legacyId } : {})
-    });
+    };
+    if (options?.session) {
+      const [doc] = await Conversation.create([payload], { session: options.session });
+      return doc.toObject();
+    }
+    const doc = await Conversation.create(payload);
     return doc.toObject();
   },
 
-  async findByIdForUser(conversationId, userId) {
+  async findByIdForUser(conversationId, userId, options = {}) {
     if (!conversationId || !userId) return null;
-    return Conversation.findOne({ _id: conversationId, userId }).lean();
+    const query = Conversation.findOne({ _id: conversationId, userId });
+    if (options?.session) query.session(options.session);
+    return query.lean();
   },
 
   async listByUser(userId, { search = '', limit = 50, skip = 0 } = {}) {
@@ -28,17 +35,17 @@ export const ConversationRepo = {
       .lean();
   },
 
-  async renameForUser(conversationId, userId, newTitle) {
+  async renameForUser(conversationId, userId, newTitle, options = {}) {
     if (!conversationId || !userId) return null;
     const cleanTitle = String(newTitle || '').trim() || 'Untitled Chat';
     return Conversation.findOneAndUpdate(
       { _id: conversationId, userId },
       { $set: { title: cleanTitle } },
-      { returnDocument: 'after', runValidators: true }
+      { returnDocument: 'after', runValidators: true, ...(options?.session ? { session: options.session } : {}) }
     ).lean();
   },
 
-  async touchOnNewMessage(conversationId, userId, incrementBy = 1) {
+  async touchOnNewMessage(conversationId, userId, incrementBy = 1, options = {}) {
     if (!conversationId || !userId) return null;
     return Conversation.findOneAndUpdate(
       { _id: conversationId, userId },
@@ -46,7 +53,7 @@ export const ConversationRepo = {
         $inc: { messageCount: incrementBy },
         $set: { lastMessageAt: new Date() }
       },
-      { returnDocument: 'after' }
+      { returnDocument: 'after', ...(options?.session ? { session: options.session } : {}) }
     ).lean();
   },
 

@@ -75,6 +75,10 @@ messageSchema.index({ conversationId: 1, createdAt: 1 });
 messageSchema.index({ userId: 1, createdAt: -1 });
 messageSchema.index({ content: 'text' });
 messageSchema.index({ legacyId: 1 }, { unique: true, sparse: true });
+messageSchema.index(
+  { generationId: 1, role: 1 },
+  { unique: true, partialFilterExpression: { generationId: { $type: 'string' } } }
+);
 
 const Message = mongoose.models.Message || mongoose.model('Message', messageSchema);
 

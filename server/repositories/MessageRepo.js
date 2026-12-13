@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Message from '../models/Message.js';
 
 function toNullableNonNegativeNumber(value) {
@@ -27,19 +28,22 @@ export function normalizeMessageUsage(rawUsage) {
 }
 
 export const MessageRepo = {
-  async create({
-    conversationId,
-    userId,
-    role,
-    content = '',
-    attachmentIds = [],
-    provider = null,
-    model = null,
-    fallbackFrom = null,
-    generationId = undefined,
-    latencyMs = null,
-    usage = null
-  }) {
+  async create(
+    {
+      conversationId,
+      userId,
+      role,
+      content = '',
+      attachmentIds = [],
+      provider = null,
+      model = null,
+      fallbackFrom = null,
+      generationId = undefined,
+      latencyMs = null,
+      usage = null
+    },
+    options = {}
+  ) {
     const payload = {
       conversationId,
       userId,
@@ -57,8 +61,29 @@ export const MessageRepo = {
       payload.generationId = generationId.trim();
     }
 
+    if (options?.session) {
+      const [doc] = await Message.create([payload], { session: options.session });
+      return doc.toObject();
+    }
+
     const doc = await Message.create(payload);
     return doc.toObject();
+  },
+
+  async findPairByGenerationIdForUser(generationId, userId, options = {}) {
+    if (!generationId || !userId) return { userMessage: null, assistantMessage: null };
+    const query = Message.find({ generationId, userId }).sort({ createdAt: 1 });
+    if (options?.session) query.session(options.session);
+    const docs = await query.lean();
+    const userMessage = docs.find((d) => d.role === 'user') || null;
+    const assistantMessage = docs.find((d) => d.role === 'assistant') || null;
+    return { userMessage, assistantMessage };
+  },
+
+  async deleteByIdsForUser(ids, userId) {
+    if (!Array.isArray(ids) || ids.length === 0 || !userId) return 0;
+    const res = await Message.deleteMany({ _id: mongoose.trusted({ $in: ids }), userId });
+    return res.deletedCount;
   },
 
   async listByConversationForUser(conversationId, userId, { limit = 200, skip = 0 } = {}) {
