@@ -208,7 +208,7 @@ Turn the heuristic key/value memory into a reliable memory system and add real d
 
 | # | Task | Fixes | Priority | Depends on |
 |---|---|---|---|---|
-| 3.1 [ ] | Build a **labelled memory test set** (precision/recall on "I am tired", "my code is …", real facts) as the quality baseline | F-04 | P1 | Phase 2.1 |
+| 3.1 ✅ | Built a **labelled memory evaluation test set** (`tests/fixtures/memory-evaluation.json`, 40 examples across positive/negative/ambiguous/context-dependent), reproducible evaluator (`tests/evaluateMemoryExtraction.js`, `npm run test:memory-eval`), pure test seam (`detectMemoriesFromPrompt`), unit tests (`tests/phase31MemoryEvaluation.test.js`), and measured baseline report (`Precision 34.62%`, `Recall 42.86%`, `F1 38.30%`, `docs/PHASE_3_1_MEMORY_EVALUATION_REPORT.md`) | F-04 | P1 | Phase 2.1 |
 | 3.2 [ ] | Memory extraction v2: LLM-assisted structured extraction (JSON schema) with confidence + user confirmation for low-confidence items; keep regex as cheap pre-filter; stop overwriting `name` from weak matches | F-04 | P1 | 3.1, Phase 2 |
 | 3.3 [ ] | Memory CRUD completeness: edit UI/endpoint (PATCH), provenance (`source`, `confidence`, `lastUsedAt`), pagination, per-user isolation tests | memory gaps | P1 | Phase 1E |
 | 3.4 [ ] | Embeddings for memories (provider embeddings API already available via Gemini/OpenAI keys) + relevance-ranked retrieval (top-k) instead of injecting all memories | audit §13 | P2 | 3.3 |
