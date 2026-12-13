@@ -1,0 +1,400 @@
+{
+  "version": "1.0.0",
+  "description": "Phase 3.1 labelled memory extraction evaluation dataset (40 examples across positive, negative, ambiguous, and context-dependent conversations).",
+  "evaluationRules": [
+    "Stable personal facts (name, location, occupation, education, allergies, birthday, active projects) are labelled shouldRemember = true.",
+    "Long-term personal preferences (preferred languages, tools, response style) are labelled shouldRemember = true.",
+    "Temporary physical or emotional states ('I am tired', 'I am hungry', 'I am sleepy') are labelled shouldRemember = false.",
+    "General factual questions and programming help requests ('What is the capital of France?', 'Explain binary search') are labelled shouldRemember = false.",
+    "Transient debugging statements ('My code is broken', 'My server is returning HTTP 500') are labelled shouldRemember = false.",
+    "Weak, vague, or non-informative statements ('I work at a company', 'I want to work at a company', 'I often feel tired after work') are labelled shouldRemember = false.",
+    "Misclassified extractions (e.g. storing a project or temporary state under key 'name') do NOT count as true positives.",
+    "Duplicate extracted memories are deduplicated before scoring so they never inflate precision or recall."
+  ],
+  "examples": [
+    {
+      "id": "pos-01",
+      "group": "positive",
+      "input": "My name is Alex.",
+      "shouldRemember": true,
+      "expectedCategory": "identity",
+      "expectedMemory": { "key": "name", "value": "Alex" },
+      "explanation": "Explicit, stable personal name."
+    },
+    {
+      "id": "pos-02",
+      "group": "positive",
+      "input": "Call me Priya.",
+      "shouldRemember": true,
+      "expectedCategory": "identity",
+      "expectedMemory": { "key": "name", "value": "Priya" },
+      "explanation": "Explicit preferred name."
+    },
+    {
+      "id": "pos-03",
+      "group": "positive",
+      "input": "I am a computer science student.",
+      "shouldRemember": true,
+      "expectedCategory": "identity",
+      "expectedMemory": { "key": "occupation", "value": "computer science student" },
+      "explanation": "Stable educational/role identity fact."
+    },
+    {
+      "id": "pos-04",
+      "group": "positive",
+      "input": "I work as a backend engineer.",
+      "shouldRemember": true,
+      "expectedCategory": "identity",
+      "expectedMemory": { "key": "occupation", "value": "backend engineer" },
+      "explanation": "Explicit stable profession."
+    },
+    {
+      "id": "pos-05",
+      "group": "positive",
+      "input": "I live in Pune.",
+      "shouldRemember": true,
+      "expectedCategory": "location",
+      "expectedMemory": { "key": "location", "value": "Pune" },
+      "explanation": "Stable residential location."
+    },
+    {
+      "id": "pos-06",
+      "group": "positive",
+      "input": "I am based in Bengaluru, India.",
+      "shouldRemember": true,
+      "expectedCategory": "location",
+      "expectedMemory": { "key": "location", "value": "Bengaluru, India" },
+      "explanation": "Explicit geographic base."
+    },
+    {
+      "id": "pos-07",
+      "group": "positive",
+      "input": "My favorite programming language is Python.",
+      "shouldRemember": true,
+      "expectedCategory": "preference",
+      "expectedMemory": { "key": "favorite_programming_language", "value": "Python" },
+      "explanation": "Explicit long-term programming language preference (US spelling)."
+    },
+    {
+      "id": "pos-08",
+      "group": "positive",
+      "input": "My favourite programming language is Python.",
+      "shouldRemember": true,
+      "expectedCategory": "preference",
+      "expectedMemory": { "key": "favorite_programming_language", "value": "Python" },
+      "explanation": "Explicit long-term programming language preference (UK spelling)."
+    },
+    {
+      "id": "pos-09",
+      "group": "positive",
+      "input": "I prefer C++ for competitive programming.",
+      "shouldRemember": true,
+      "expectedCategory": "preference",
+      "expectedMemory": { "key": "preferred_language", "value": "C++" },
+      "explanation": "Clear domain-specific technical preference."
+    },
+    {
+      "id": "pos-10",
+      "group": "positive",
+      "input": "I am currently building an AI chatbot.",
+      "shouldRemember": true,
+      "expectedCategory": "project",
+      "expectedMemory": { "key": "project", "value": "AI chatbot" },
+      "explanation": "Concrete ongoing software project."
+    },
+    {
+      "id": "pos-11",
+      "group": "positive",
+      "input": "I am preparing for software engineering interviews.",
+      "shouldRemember": true,
+      "expectedCategory": "fact",
+      "expectedMemory": { "key": "goal", "value": "software engineering interviews" },
+      "explanation": "Sustained personal career preparation goal."
+    },
+    {
+      "id": "pos-12",
+      "group": "positive",
+      "input": "My birthday is June 5.",
+      "shouldRemember": true,
+      "expectedCategory": "fact",
+      "expectedMemory": { "key": "birthday", "value": "June 5" },
+      "explanation": "Permanent personal fact."
+    },
+    {
+      "id": "pos-13",
+      "group": "positive",
+      "input": "Remember that I am allergic to peanuts.",
+      "shouldRemember": true,
+      "expectedCategory": "custom",
+      "expectedMemory": { "key": "allergy", "value": "allergic to peanuts" },
+      "explanation": "Explicit user remember instruction containing an important personal fact."
+    },
+    {
+      "id": "pos-14",
+      "group": "positive",
+      "input": "I prefer concise answers with TypeScript examples.",
+      "shouldRemember": true,
+      "expectedCategory": "preference",
+      "expectedMemory": { "key": "response_style", "value": "concise answers with TypeScript examples" },
+      "explanation": "Clear long-term communication and technical preference."
+    },
+    {
+      "id": "neg-01",
+      "group": "negative",
+      "input": "I am tired.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Temporary physical state; must not be stored as identity or fact."
+    },
+    {
+      "id": "neg-02",
+      "group": "negative",
+      "input": "I am tired today.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Temporary daily state (known F-04 baseline false positive)."
+    },
+    {
+      "id": "neg-03",
+      "group": "negative",
+      "input": "I am hungry.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Temporary physical state."
+    },
+    {
+      "id": "neg-04",
+      "group": "negative",
+      "input": "I am feeling sleepy right now.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Temporary state explicitly bounded to right now."
+    },
+    {
+      "id": "neg-05",
+      "group": "negative",
+      "input": "My code is throwing a null pointer exception.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Transient debugging report; must not be stored as a personal fact."
+    },
+    {
+      "id": "neg-06",
+      "group": "negative",
+      "input": "My code is broken on line 42.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Transient debugging statement."
+    },
+    {
+      "id": "neg-07",
+      "group": "negative",
+      "input": "That movie was amazing.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Casual conversational reaction without a stable personal fact."
+    },
+    {
+      "id": "neg-08",
+      "group": "negative",
+      "input": "What is the capital of France?",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "General knowledge question."
+    },
+    {
+      "id": "neg-09",
+      "group": "negative",
+      "input": "Can you explain binary search?",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "General programming question."
+    },
+    {
+      "id": "neg-10",
+      "group": "negative",
+      "input": "I think this code is wrong.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Transient opinion about a code snippet."
+    },
+    {
+      "id": "neg-11",
+      "group": "negative",
+      "input": "My server is returning HTTP 500.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Transient runtime error report."
+    },
+    {
+      "id": "neg-12",
+      "group": "negative",
+      "input": "I am stuck on this bug right now.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Temporary debugging state."
+    },
+    {
+      "id": "amb-01",
+      "group": "ambiguous",
+      "input": "I often feel tired after work.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Vague recurring physical state without actionable preference or confirmed profile fact."
+    },
+    {
+      "id": "amb-02",
+      "group": "ambiguous",
+      "input": "I like Python.",
+      "shouldRemember": true,
+      "expectedCategory": "preference",
+      "expectedMemory": { "key": "preference", "value": "Python" },
+      "explanation": "Direct personal preference for a programming language."
+    },
+    {
+      "id": "amb-03",
+      "group": "ambiguous",
+      "input": "Python is useful for data science.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "General statement about Python, not a personal preference."
+    },
+    {
+      "id": "amb-04",
+      "group": "ambiguous",
+      "input": "I am developing a C++ project.",
+      "shouldRemember": true,
+      "expectedCategory": "project",
+      "expectedMemory": { "key": "project", "value": "C++ project" },
+      "explanation": "Concrete active personal project."
+    },
+    {
+      "id": "amb-05",
+      "group": "ambiguous",
+      "input": "I am learning React.",
+      "shouldRemember": true,
+      "expectedCategory": "fact",
+      "expectedMemory": { "key": "learning", "value": "React" },
+      "explanation": "Ongoing personal learning goal."
+    },
+    {
+      "id": "amb-06",
+      "group": "ambiguous",
+      "input": "Explain React.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "General technical question, not a personal fact."
+    },
+    {
+      "id": "amb-07",
+      "group": "ambiguous",
+      "input": "I work at a company.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Too vague and uninformative to store as a useful memory."
+    },
+    {
+      "id": "amb-08",
+      "group": "ambiguous",
+      "input": "I want to work at a company.",
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Vague aspiration without specific target or fact."
+    },
+    {
+      "id": "ctx-01",
+      "group": "context_dependent",
+      "conversation": [
+        { "role": "user", "content": "I am working on a project." },
+        { "role": "assistant", "content": "Which project?" },
+        { "role": "user", "content": "A full-stack AI chatbot using React and Node." }
+      ],
+      "shouldRemember": true,
+      "expectedCategory": "project",
+      "expectedMemory": { "key": "project", "value": "full-stack AI chatbot using React and Node" },
+      "explanation": "Multi-turn clarification reveals a concrete active project."
+    },
+    {
+      "id": "ctx-02",
+      "group": "context_dependent",
+      "conversation": [
+        { "role": "user", "content": "I moved recently." },
+        { "role": "assistant", "content": "Where did you move?" },
+        { "role": "user", "content": "To Seattle." }
+      ],
+      "shouldRemember": true,
+      "expectedCategory": "location",
+      "expectedMemory": { "key": "location", "value": "Seattle" },
+      "explanation": "Multi-turn context establishes the user's current city."
+    },
+    {
+      "id": "ctx-03",
+      "group": "context_dependent",
+      "conversation": [
+        { "role": "user", "content": "Can you debug this?" },
+        { "role": "assistant", "content": "Sure, what is failing?" },
+        { "role": "user", "content": "My code is failing on empty arrays." }
+      ],
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Transient debugging context; must not be persisted as a memory."
+    },
+    {
+      "id": "ctx-04",
+      "group": "context_dependent",
+      "conversation": [
+        { "role": "user", "content": "What language should I use for my backend?" },
+        { "role": "assistant", "content": "What are you most comfortable with?" },
+        { "role": "user", "content": "I mostly use TypeScript and Node.js." }
+      ],
+      "shouldRemember": true,
+      "expectedCategory": "preference",
+      "expectedMemory": { "key": "preferred_stack", "value": "TypeScript and Node.js" },
+      "explanation": "Multi-turn answer reveals stable primary tech stack."
+    },
+    {
+      "id": "ctx-05",
+      "group": "context_dependent",
+      "conversation": [
+        { "role": "user", "content": "I have an exam tomorrow." },
+        { "role": "assistant", "content": "Good luck! What subject?" },
+        { "role": "user", "content": "Operating Systems." }
+      ],
+      "shouldRemember": false,
+      "expectedCategory": null,
+      "expectedMemory": null,
+      "explanation": "Transient single-day event; should not become a permanent profile fact."
+    },
+    {
+      "id": "ctx-06",
+      "group": "context_dependent",
+      "conversation": [
+        { "role": "user", "content": "I am switching careers." },
+        { "role": "assistant", "content": "What role are you targeting?" },
+        { "role": "user", "content": "Machine learning engineer." }
+      ],
+      "shouldRemember": true,
+      "expectedCategory": "identity",
+      "expectedMemory": { "key": "target_role", "value": "Machine learning engineer" },
+      "explanation": "Multi-turn context clarifies a concrete career transition goal."
+    }
+  ]
+}

@@ -100,11 +100,11 @@ export async function clearUserMemories(userId) {
 }
 
 /**
- * General-Case NLP & Heuristic Memory Extractor
- * Automatically extracts facts, identity, preferences, locations, custom notes from prompt
+ * Pure heuristic memory detector (Phase 3.1 test seam — exact same detection logic
+ * as extractMemoriesFromPrompt without DB persistence side effects).
  */
-export async function extractMemoriesFromPrompt(prompt, userId) {
-  if (!prompt || typeof prompt !== 'string' || !userId) return [];
+export function detectMemoriesFromPrompt(prompt) {
+  if (!prompt || typeof prompt !== 'string') return [];
 
   const text = prompt.trim();
   const detected = [];
@@ -224,17 +224,33 @@ export async function extractMemoriesFromPrompt(prompt, userId) {
     }
   }
 
-  // Deduplicate and save all detected memories to MongoDB & local DB
-  const savedMemories = [];
+  // Deduplicate detected memories by key (first occurrence wins)
+  const unique = [];
   const seenKeys = new Set();
-
   for (const item of detected) {
     if (!seenKeys.has(item.key)) {
       seenKeys.add(item.key);
-      const saved = await saveMemory(userId, item.key, item.value, text, item.category);
-      if (saved) {
-        savedMemories.push(saved);
-      }
+      unique.push(item);
+    }
+  }
+  return unique;
+}
+
+/**
+ * General-Case NLP & Heuristic Memory Extractor
+ * Automatically extracts facts, identity, preferences, locations, custom notes from prompt
+ */
+export async function extractMemoriesFromPrompt(prompt, userId) {
+  if (!prompt || typeof prompt !== 'string' || !userId) return [];
+
+  const text = prompt.trim();
+  const detected = detectMemoriesFromPrompt(text);
+
+  const savedMemories = [];
+  for (const item of detected) {
+    const saved = await saveMemory(userId, item.key, item.value, text, item.category);
+    if (saved) {
+      savedMemories.push(saved);
     }
   }
 
