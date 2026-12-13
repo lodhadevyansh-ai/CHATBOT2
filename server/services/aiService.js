@@ -5,6 +5,7 @@ import { getLanguageSystemInstruction, translateText } from './translationServic
 import { modelRouter } from '../ai/modelRouter.js';
 import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWebSearchResults as searchServiceFetchWebResults } from '../ai/searchService.js';
+import { getOfflineCodeAnalysis } from './offlineCodeAnalysis.js';
 
 /**
  * Shared generation helper using centralized contextBuilder (Phase 2.3)
@@ -453,7 +454,7 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
       }
     }
 
-    // PATH C / ERROR NOTICE HANDLING — DO NOT SILENTLY CALL getSmartOfflineResponse()
+    // PATH C / TRANSPARENT ERROR NOTICE HANDLING
     if (!aiResult) {
       const newlySavedMemories = await memoryExtractionPromise;
 
@@ -467,7 +468,6 @@ export function generateAIResponse(prompt, history = [], attachments = [], model
       }
 
       if (isCurrentInfo) {
-        console.log(`[AI FALLBACK] getSmartOfflineResponse invoked: false (reason: "Current query search/grounding notice boundary")`);
         console.log(`[AI FINAL] response source: Current Information Verification Notice`);
         return {
           response: `⚠️ **Current Information Verification Notice**:
@@ -480,7 +480,6 @@ To ensure accuracy and prevent providing outdated or fabricated answers, I canno
           ...responseMeta
         };
       } else {
-        console.log(`[AI FALLBACK] getSmartOfflineResponse invoked: false (reason: "Normal query transparent AI Service error boundary")`);
         console.log(`[AI FINAL] response source: AI Service Error Notice`);
         return {
           response: `⚠️ **AI Service Notice**:
@@ -500,7 +499,6 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
       }
     }
 
-    console.log(`[AI FALLBACK] getSmartOfflineResponse invoked: false`);
     console.log(`[AI FINAL] response source: ${responseSource}`);
 
     // Guarantee Multi-Language Translation into user's chosen target language
@@ -523,138 +521,15 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
 }
 
 /**
- * Intelligent Offline Code Analyzer Engine (Phase 12)
+ * Process Code Assistant Task with AI LLM Provider or explicitly labelled
+ * Offline Code Analysis fallback (server/services/offlineCodeAnalysis.js).
  */
-function detectLanguage(code, langInput) {
-  if (langInput && langInput !== 'auto') return langInput;
-  const c = code.toLowerCase();
-  if (c.includes('#include') || c.includes('std::') || c.includes('vector<')) return 'cpp';
-  if (c.includes('def ') || (c.includes('import ') && c.includes(':')) || c.includes('print(')) return 'python';
-  if (c.includes('public class') || c.includes('system.out.println')) return 'java';
-  if (c.includes('interface ') || c.includes(': string') || c.includes(': number')) return 'typescript';
-  if (c.includes('function') || c.includes('const ') || c.includes('let ') || c.includes('console.log')) return 'javascript';
-  if (c.includes('fn ') || c.includes('let mut ')) return 'rust';
-  if (c.includes('package main') || c.includes('func ')) return 'go';
-  if (c.includes('select ') && c.includes('from ')) return 'sql';
-  return 'code';
-}
-
-function getOfflineCodeAnalysis(code, language, mode) {
-  const detectedLang = detectLanguage(code, language).toUpperCase();
-  const lines = code.split('\n');
-  const lineCount = lines.length;
-
-  // Structural Analysis
-  const lower = code.toLowerCase();
-  const hasLoop = lower.includes('for') || lower.includes('while');
-  const forMatches = (lower.match(/\bfor\b|\bwhile\b/g) || []).length;
-  const hasNestedLoops = forMatches >= 2 && (lower.includes('for') && (code.indexOf('for', code.indexOf('for') + 1) !== -1));
-  const hasRecursion = lower.includes('return') && lower.match(/\b([a-zA-Z_0-9]+)\s*\(.*?\b\1\s*\(/);
-  const hasHashMap = lower.includes('map') || lower.includes('dict') || lower.includes('hashmap') || lower.includes('set') || lower.includes('unordered_map');
-  const hasBinarySearch = lower.includes('/ 2') || lower.includes('/2') || lower.includes('>> 1') || lower.includes('mid');
-
-  // Bug checks
-  const bugList = [];
-  if (lower.includes('max = 0') || lower.includes('max_val = 0') || lower.includes('max_num = 0')) {
-    bugList.push('⚠️ **Initialization Bug**: Initializing max tracking variable to `0` will fail if input array contains negative numbers. Initialize with the first element or negative infinity instead.');
-  }
-  if (code.match(/\bif\s*\([^=]*=[^=][^)]*\)/)) {
-    bugList.push('⚠️ **Assignment in Condition**: Found single `=` inside `if` statement, which performs assignment rather than equality check (`==` or `===`).');
-  }
-  if (hasNestedLoops && !hasHashMap) {
-    bugList.push('⚡ **Potential Performance Bottleneck**: Nested loops (quadratic time complexity) detected without hash map indexing.');
-  }
-  if (bugList.length === 0) {
-    bugList.push('✅ No critical syntax or logic bugs detected in standard inspection. Ensure boundary conditions (empty inputs, single elements) are tested.');
-  }
-
-  // Time & Space Complexity bounds
-  let timeComplexity = 'O(N)';
-  let timeDetails = 'Linear time complexity: Processes array elements in a single pass.';
-  let spaceComplexity = 'O(1)';
-  let spaceDetails = 'Constant space complexity: Operates using a fixed amount of auxiliary variables.';
-
-  if (hasNestedLoops) {
-    timeComplexity = 'O(N²)';
-    timeDetails = 'Quadratic time complexity: Outer loop and nested inner loop leading to N × N operations.';
-  } else if (hasBinarySearch) {
-    timeComplexity = 'O(log N)';
-    timeDetails = 'Logarithmic time complexity: Input size is halved at each iteration step (Binary Search pattern).';
-  } else if (hasRecursion && !hasHashMap) {
-    timeComplexity = 'O(2ⁿ)';
-    timeDetails = 'Exponential time complexity due to overlapping recursive call trees.';
-    spaceComplexity = 'O(N)';
-    spaceDetails = 'Linear auxiliary stack space due to recursive call frames.';
-  }
-
-  if (hasHashMap) {
-    spaceComplexity = 'O(N)';
-    spaceDetails = 'Linear auxiliary space: Stores elements inside Hash Map / Set for O(1) average lookup speed.';
-  }
-
-  // Explanation
-  const explanation = `This snippet is written in **${detectedLang}** (${lineCount} lines).
-It executes algorithmic logic using ${hasLoop ? (hasNestedLoops ? 'nested iteration loops' : 'a single iteration loop') : 'sequential evaluation'} and ${hasHashMap ? 'hash-based data structures' : 'primitive variable tracking'}.
-- **Input handling**: Receives sequence / parameters and evaluates state transition per iteration step.
-- **Data Flow**: ${hasLoop ? 'Iterates over elements while verifying exit conditions.' : 'Executes direct computation and returns resulting values.'}`;
-
-  // Optimized Code
-  const optimizedCode = `// Optimized & Refactored (${detectedLang})
-${code.trim()}`;
-
-  if (mode === 'explain') {
-    return `### 💡 Code Explanation (${detectedLang})\n\n${explanation}`;
-  }
-  if (mode === 'bugs') {
-    return `### 🐛 Bug Detection & Code Hygiene (${detectedLang})\n\n${bugList.join('\n\n')}`;
-  }
-  if (mode === 'optimize') {
-    return `### 🚀 Code Optimization (${detectedLang})\n\n**Improvements Implemented**:\n1. Improved memory management & variable naming.\n2. Preserved algorithmic guarantees while cleaning structure.\n\n\`\`\`${detectedLang.toLowerCase()}\n${optimizedCode}\n\`\`\``;
-  }
-  if (mode === 'complexity') {
-    return `### 📊 Big-O Complexity Analysis (${detectedLang})
-
-- **Time Complexity**: $\\mathcal{${timeComplexity}}$  
-  *Reasoning*: ${timeDetails}
-
-- **Space Complexity**: $\\mathcal{${spaceComplexity}}$  
-  *Reasoning*: ${spaceDetails}`;
-  }
-
-  // Full Pipeline Output
-  return `### 💻 Phase 12: Full Code Assistant Pipeline (${detectedLang})
-
----
-
-#### 💡 Step 1: Code Explanation
-${explanation}
-
----
-
-#### 🐛 Step 2: Bug Detection & Edge Cases
-${bugList.join('\n\n')}
-
----
-
-#### 🚀 Step 3: Optimized Code Implementation
-\`\`\`${detectedLang.toLowerCase()}
-${optimizedCode}
-\`\`\`
-
----
-
-#### 📊 Step 4: Big-O Complexity Analysis (DSA)
-- **Time Complexity**: $\\mathcal{${timeComplexity}}$  
-  *Explanation*: ${timeDetails}
-- **Space Complexity**: $\\mathcal{${spaceComplexity}}$  
-  *Explanation*: ${spaceDetails}
-`;
-}
-
-/**
- * Process Code Assistant Task with AI LLM Provider or Offline Fallback (Phase 12)
- */
-export async function processCodeAssistantTask(code, language = 'auto', mode = 'full', modelProvider = 'auto') {
+export async function processCodeAssistantTaskDetailed(
+  code,
+  language = 'auto',
+  mode = 'full',
+  modelProvider = 'auto'
+) {
   const langTag = language !== 'auto' ? language : 'the detected programming language';
   let systemPrompt = '';
 
@@ -678,7 +553,6 @@ Format clearly with distinct markdown section headers.`;
 
   const prompt = `${systemPrompt}\n\n\`\`\`${language}\n${code}\n\`\`\``;
 
-  let result = null;
   try {
     const routed = await routeWithContext({
       requestedModel: modelProvider || 'auto',
@@ -688,16 +562,37 @@ Format clearly with distinct markdown section headers.`;
       images: [],
       memories: []
     });
-    result = routed.text;
+    if (routed?.text) {
+      return {
+        analysis: routed.text,
+        isOffline: false,
+        analysisSource: 'ai',
+        provider: routed.provider || null,
+        model: routed.model || null,
+        usage: routed.usage || null,
+        fallbackFrom: routed.fallbackFrom ?? null
+      };
+    }
   } catch {
-    result = null;
+    // Fall through to clearly labelled local offline heuristic analysis
   }
 
-  // Fallback to local offline structural code analyzer engine
-  if (!result) {
-    result = getOfflineCodeAnalysis(code, language, mode);
-  }
+  return {
+    analysis: getOfflineCodeAnalysis(code, language, mode),
+    isOffline: true,
+    analysisSource: 'offline-heuristic',
+    provider: null,
+    model: null,
+    usage: null,
+    fallbackFrom: null
+  };
+}
 
-  return result;
+/**
+ * Backward-compatible string wrapper around processCodeAssistantTaskDetailed.
+ */
+export async function processCodeAssistantTask(code, language = 'auto', mode = 'full', modelProvider = 'auto') {
+  const res = await processCodeAssistantTaskDetailed(code, language, mode, modelProvider);
+  return res.analysis;
 }
 

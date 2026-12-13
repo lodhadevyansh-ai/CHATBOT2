@@ -67,6 +67,7 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
   const [activeTab, setActiveTab] = useState('full'); // 'full' | 'explain' | 'bugs' | 'optimize' | 'complexity'
   const [loading, setLoading] = useState(false);
   const [analysisResult, setAnalysisResult] = useState(null);
+  const [isOfflineAnalysis, setIsOfflineAnalysis] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
   const [copiedText, setCopiedText] = useState(false);
 
@@ -110,6 +111,7 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
 
       const data = await response.json();
       setAnalysisResult(data.analysis);
+      setIsOfflineAnalysis(Boolean(data.isOffline));
     } catch (err) {
       console.error('Code assistant error:', err);
       setErrorMsg(err.message || 'Error communicating with Code Assistant engine.');
@@ -342,6 +344,7 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
                   <div className="analysis-content-view">
                     <div className="output-toolbar">
                       <span className="output-badge">
+                        {isOfflineAnalysis && '⚠️ Offline Code Analysis (Local Heuristic — Not AI) · '}
                         {activeTab === 'full' && '⚡ Full Pipeline Analysis'}
                         {activeTab === 'explain' && '💡 Code Explanation'}
                         {activeTab === 'bugs' && '🐛 Bug Report & Fixes'}
