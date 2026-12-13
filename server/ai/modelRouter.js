@@ -375,6 +375,7 @@ export function createModelRouter({
       images = [],
       tools = null,
       stream = false,
+      onToken = null,
       signal = null,
       requiresSearch = false,
       requiresLongContext = false,
@@ -399,9 +400,21 @@ export function createModelRouter({
       const boundedMaxRetries = Math.max(0, Math.min(3, Number(maxRetries) || 0));
       let lastError = null;
       let firstFailedProvider = null;
+      let emittedAnyToken = false;
+
+      const wrappedOnToken = typeof onToken === 'function'
+        ? (delta) => {
+            if (typeof delta === 'string' && delta.length > 0) {
+              emittedAnyToken = true;
+              onToken(delta);
+            }
+          }
+        : null;
 
       for (const candidate of plan.candidates) {
         const { providerId } = candidate;
+        const providerSupportsStream = Boolean(modelConfig?.[providerId]?.capabilities?.streaming);
+        const useNativeStream = Boolean(stream && providerSupportsStream);
         let candidateError = null;
 
         for (let attempt = 0; attempt <= boundedMaxRetries; attempt++) {
@@ -412,7 +425,10 @@ export function createModelRouter({
             });
           }
 
-          const attemptSignal = createAttemptSignal(attemptTimeoutMs, signal);
+          const effectiveTimeoutMs = useNativeStream
+            ? Math.max(attemptTimeoutMs, 60_000)
+            : attemptTimeoutMs;
+          const attemptSignal = createAttemptSignal(effectiveTimeoutMs, signal);
 
           try {
             const result = await registry.generate(providerId, {
@@ -420,23 +436,32 @@ export function createModelRouter({
               messages,
               images,
               tools,
-              stream,
+              stream: useNativeStream,
+              onToken: useNativeStream ? wrappedOnToken : null,
               signal: attemptSignal
             });
+            // Non-streaming fallback when caller requested stream but this provider does not support streaming
+            if (stream && !useNativeStream && result?.text && wrappedOnToken) {
+              wrappedOnToken(result.text);
+            }
             circuitBreaker.recordSuccess(providerId);
             return {
               ...result,
+              streamed: useNativeStream,
               fallbackFrom: firstFailedProvider
             };
           } catch (err) {
             const normalized = normalizeAIError(err, {
               provider: providerId,
-              callerAborted: Boolean(signal?.aborted)
+              callerAborted: Boolean(signal?.aborted || err?.callerAborted)
             });
+            if (emittedAnyToken || err?.partialOutput) {
+              normalized.partialOutput = true;
+            }
             candidateError = normalized;
 
-            // Stop immediately if caller aborted, error is non-retryable, or retries exhausted
-            if (signal?.aborted || !normalized.retryable || attempt >= boundedMaxRetries) {
+            // Stop immediately if caller aborted, partial tokens were already emitted, error is non-retryable, or retries exhausted
+            if (signal?.aborted || normalized.callerAborted || normalized.partialOutput || !normalized.retryable || attempt >= boundedMaxRetries) {
               break;
             }
 
@@ -455,6 +480,11 @@ export function createModelRouter({
             firstFailedProvider = providerId;
           }
           lastError = candidateError;
+
+          // Never fall back to another provider if caller aborted or partial chunks were already sent
+          if (signal?.aborted || candidateError.callerAborted || candidateError.partialOutput) {
+            throw candidateError;
+          }
         }
       }
 

@@ -63,7 +63,7 @@ export function createOpenAIProvider({
     vision: true,
     searchGrounding: false,
     tools: false,
-    streaming: false
+    streaming: true
   };
 
   return {
@@ -73,7 +73,7 @@ export function createOpenAIProvider({
       return Boolean(apiKey);
     },
 
-    async generate({ system = '', messages = [], images = [], tools = null, stream = false, signal = null } = {}) {
+    async generate({ system = '', messages = [], images = [], tools = null, stream = false, signal = null, onToken = null } = {}) {
       assertSupportedRequest('openai', capabilities, { stream, tools });
 
       if (!apiKey) {
@@ -81,15 +81,77 @@ export function createOpenAIProvider({
       }
 
       if (signal?.aborted) {
-        throw createProviderError('openai', 'Request was aborted before execution.', { code: 'ABORTED' });
+        throw createProviderError('openai', 'Request was aborted before execution.', { code: 'ABORTED', callerAborted: true });
       }
 
       const formattedMessages = buildOpenAIMessages({ system, messages, images });
+      let emittedAnyChunk = false;
 
       try {
         const client = createClient(apiKey);
-        console.log(`[AI] Requesting response from OpenAI (model: ${defaultModel})...`);
         const requestOptions = signal ? { signal } : undefined;
+
+        if (stream) {
+          console.log(`[AI] Requesting streaming response from OpenAI (model: ${defaultModel})...`);
+          const streamResponse = await client.chat.completions.create(
+            {
+              model: defaultModel,
+              messages: formattedMessages,
+              temperature: 0.7,
+              stream: true,
+              stream_options: { include_usage: true }
+            },
+            requestOptions
+          );
+
+          let fullText = '';
+          let resolvedModel = defaultModel;
+          let finalUsage = null;
+
+          for await (const chunk of streamResponse) {
+            if (signal?.aborted) {
+              try { streamResponse?.controller?.abort?.(); } catch { /* ignore */ }
+              const abortErr = createProviderError('openai', 'Request aborted during streaming.', {
+                code: 'ABORTED',
+                callerAborted: true
+              });
+              abortErr.partialOutput = emittedAnyChunk;
+              throw abortErr;
+            }
+
+            if (chunk?.model) {
+              resolvedModel = chunk.model;
+            }
+            if (chunk?.usage && typeof chunk.usage === 'object') {
+              finalUsage = chunk.usage;
+            }
+
+            const delta = chunk?.choices?.[0]?.delta?.content;
+            if (typeof delta === 'string' && delta.length > 0) {
+              emittedAnyChunk = true;
+              fullText += delta;
+              if (typeof onToken === 'function') {
+                onToken(delta);
+              }
+            }
+          }
+
+          if (fullText.length > 0) {
+            console.log('[AI] OpenAI (stream) -> SUCCESS');
+            return {
+              text: fullText,
+              usage: parseOpenAIUsage(finalUsage),
+              provider: 'openai',
+              model: resolvedModel
+            };
+          }
+
+          throw createProviderError('openai', 'OpenAI stream returned an empty or malformed response.', {
+            code: 'MALFORMED_RESPONSE'
+          });
+        }
+
+        console.log(`[AI] Requesting response from OpenAI (model: ${defaultModel})...`);
         const response = await client.chat.completions.create(
           {
             model: defaultModel,
@@ -114,25 +176,35 @@ export function createOpenAIProvider({
           code: 'MALFORMED_RESPONSE'
         });
       } catch (err) {
-        if (err?.name === 'ProviderError') throw err;
+        if (err?.name === 'ProviderError') {
+          if (emittedAnyChunk) err.partialOutput = true;
+          throw err;
+        }
 
         const status = extractErrorStatus(err);
         const safeMsg = redactSecret(err?.message || 'OpenAI request failed', apiKey);
         console.warn(`[AI] OpenAI -> FAILURE: ${safeMsg}`);
 
-        throw createProviderError('openai', safeMsg, {
+        const providerErr = createProviderError('openai', safeMsg, {
           status,
           code:
-            err?.name === 'AbortError'
-              ? 'TIMEOUT'
-              : isAuthStatus(status)
-                ? 'AUTH_ERROR'
-                : status === 429
-                  ? 'RATE_LIMIT'
-                  : 'PROVIDER_ERROR',
+            signal?.aborted
+              ? 'ABORTED'
+              : err?.name === 'AbortError'
+                ? 'TIMEOUT'
+                : isAuthStatus(status)
+                  ? 'AUTH_ERROR'
+                  : status === 429
+                    ? 'RATE_LIMIT'
+                    : 'PROVIDER_ERROR',
+          callerAborted: Boolean(signal?.aborted),
           secret: apiKey,
           cause: err
         });
+        if (emittedAnyChunk) {
+          providerErr.partialOutput = true;
+        }
+        throw providerErr;
       }
     }
   };

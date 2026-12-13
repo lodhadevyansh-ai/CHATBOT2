@@ -84,8 +84,18 @@ export function createGeminiProvider({
     vision: true,
     searchGrounding: true,
     tools: false,
-    streaming: false
+    streaming: true
   };
+
+  function extractChunkText(chunk) {
+    if (!chunk || typeof chunk !== 'object') return '';
+    if (typeof chunk.text === 'string') return chunk.text;
+    const parts = chunk?.candidates?.[0]?.content?.parts;
+    if (Array.isArray(parts)) {
+      return parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('');
+    }
+    return '';
+  }
 
   return {
     id: 'gemini',
@@ -94,7 +104,7 @@ export function createGeminiProvider({
       return Boolean(apiKey);
     },
 
-    async generate({ system = '', messages = [], images = [], tools = null, stream = false, signal = null } = {}) {
+    async generate({ system = '', messages = [], images = [], tools = null, stream = false, signal = null, onToken = null } = {}) {
       assertSupportedRequest('gemini', capabilities, { stream, tools });
 
       if (!apiKey) {
@@ -102,7 +112,7 @@ export function createGeminiProvider({
       }
 
       if (signal?.aborted) {
-        throw createProviderError('gemini', 'Request was aborted before execution.', { code: 'ABORTED' });
+        throw createProviderError('gemini', 'Request was aborted before execution.', { code: 'ABORTED', callerAborted: true });
       }
 
       const contents = buildGeminiContents({ messages, images });
@@ -116,20 +126,82 @@ export function createGeminiProvider({
       if (enableGrounding) {
         sdkConfig.tools = [{ googleSearch: {} }];
       }
+      if (signal) {
+        sdkConfig.abortSignal = signal;
+      }
 
       let lastError = null;
       let authFailed = false;
+      let emittedAnyChunk = false;
 
-      // 1. Primary SDK path across configured Gemini models (stops immediately on 401/403)
+      // 1. Primary SDK path across configured Gemini models (stops immediately on 401/403, abort, or partial emission)
       try {
         const ai = createClient(apiKey);
         for (const modelName of models) {
           if (signal?.aborted) {
-            throw createProviderError('gemini', 'Request aborted.', { code: 'ABORTED' });
+            throw createProviderError('gemini', 'Request aborted.', { code: 'ABORTED', callerAborted: true });
           }
 
-          console.log(`[AI GEMINI] request started for model: ${modelName}`);
+          console.log(`[AI GEMINI] ${stream ? 'streaming ' : ''}request started for model: ${modelName}`);
           try {
+            if (stream) {
+              const streamResponse = await ai.models.generateContentStream({
+                model: modelName,
+                contents,
+                config: sdkConfig
+              });
+
+              let fullText = '';
+              let lastUsageMetadata = null;
+              let lastGroundingMetadata = null;
+
+              for await (const chunk of streamResponse) {
+                if (signal?.aborted) {
+                  const abortErr = createProviderError('gemini', 'Request aborted during streaming.', {
+                    code: 'ABORTED',
+                    callerAborted: true
+                  });
+                  abortErr.partialOutput = emittedAnyChunk;
+                  throw abortErr;
+                }
+
+                if (chunk?.usageMetadata) {
+                  lastUsageMetadata = chunk.usageMetadata;
+                }
+                if (chunk?.candidates?.[0]?.groundingMetadata) {
+                  lastGroundingMetadata = chunk.candidates[0].groundingMetadata;
+                }
+
+                const delta = extractChunkText(chunk);
+                if (delta.length > 0) {
+                  emittedAnyChunk = true;
+                  fullText += delta;
+                  if (typeof onToken === 'function') {
+                    onToken(delta);
+                  }
+                }
+              }
+
+              if (fullText.length > 0) {
+                console.log(`[AI GEMINI RESULT] (stream) success: true, model: ${modelName}, HTTP status: 200`);
+                const finalText = formatGroundingCitations(fullText, lastGroundingMetadata);
+                if (finalText.length > fullText.length && typeof onToken === 'function') {
+                  onToken(finalText.slice(fullText.length));
+                }
+                return {
+                  text: finalText,
+                  usage: parseGeminiUsage(lastUsageMetadata),
+                  provider: 'gemini',
+                  model: modelName
+                };
+              }
+
+              lastError = createProviderError('gemini', `Empty or malformed stream response from model ${modelName}.`, {
+                code: 'MALFORMED_RESPONSE'
+              });
+              continue;
+            }
+
             const response = await ai.models.generateContent({
               model: modelName,
               contents,
@@ -151,6 +223,15 @@ export function createGeminiProvider({
               code: 'MALFORMED_RESPONSE'
             });
           } catch (modelErr) {
+            if (modelErr?.name === 'ProviderError') {
+              if (emittedAnyChunk) modelErr.partialOutput = true;
+              if (emittedAnyChunk || signal?.aborted || modelErr.code === 'ABORTED') {
+                throw modelErr;
+              }
+              lastError = modelErr;
+              continue;
+            }
+
             const status = extractErrorStatus(modelErr);
             const safeMsg = redactSecret(modelErr?.message || 'Error', apiKey).substring(0, 180);
             console.warn(
@@ -159,32 +240,50 @@ export function createGeminiProvider({
 
             lastError = createProviderError('gemini', safeMsg, {
               status,
-              code: isAuthStatus(status) ? 'AUTH_ERROR' : status === 429 ? 'RATE_LIMIT' : 'PROVIDER_ERROR',
+              code: signal?.aborted
+                ? 'ABORTED'
+                : modelErr?.name === 'AbortError'
+                  ? 'TIMEOUT'
+                  : isAuthStatus(status)
+                    ? 'AUTH_ERROR'
+                    : status === 429
+                      ? 'RATE_LIMIT'
+                      : 'PROVIDER_ERROR',
+              callerAborted: Boolean(signal?.aborted),
               secret: apiKey,
               cause: modelErr
             });
 
-            // Never retry remaining models or REST fallback on authentication failure
-            if (isAuthStatus(status)) {
-              authFailed = true;
+            if (emittedAnyChunk) {
+              lastError.partialOutput = true;
+              throw lastError;
+            }
+
+            // Never retry remaining models or REST fallback on authentication failure or caller abort
+            if (isAuthStatus(status) || signal?.aborted) {
+              authFailed = isAuthStatus(status);
               break;
             }
           }
         }
       } catch (initErr) {
+        if (initErr?.name === 'ProviderError') {
+          throw initErr;
+        }
         lastError = createProviderError('gemini', initErr?.message || 'SDK initialization failed', {
           secret: apiKey,
           cause: initErr
         });
       }
 
-      if (authFailed) {
-        throw lastError;
+      if (authFailed || signal?.aborted || emittedAnyChunk) {
+        throw lastError || createProviderError('gemini', 'Gemini generation aborted.', { code: 'ABORTED', callerAborted: Boolean(signal?.aborted) });
       }
 
       // 2. Single controlled REST fallback (replaces the old duplicate 4-model REST loop)
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${restFallbackModel}:generateContent?key=${apiKey}`;
+        const restAction = stream ? 'streamGenerateContent?alt=sse&' : 'generateContent?';
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${restFallbackModel}:${restAction}key=${apiKey}`;
         const payload = { contents };
         if (system && typeof system === 'string' && system.trim()) {
           payload.systemInstruction = { parts: [{ text: system }] };
@@ -204,39 +303,118 @@ export function createGeminiProvider({
           signal
         );
 
-        const data = await res.json();
-        const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (stream && res.ok && res.body && typeof res.body.getReader === 'function') {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let fullText = '';
+          let lastUsageMetadata = null;
+          let lastGroundingMetadata = null;
 
-        if (res.ok && typeof candidateText === 'string' && candidateText.length > 0) {
-          console.log(`[AI GEMINI RESULT] success: true (REST API), model: ${restFallbackModel}, HTTP status: ${res.status}`);
-          const metadata = data.candidates[0].groundingMetadata;
-          return {
-            text: formatGroundingCitations(candidateText, metadata),
-            usage: parseGeminiUsage(data.usageMetadata),
-            provider: 'gemini',
-            model: restFallbackModel
-          };
+          while (true) {
+            if (signal?.aborted) {
+              try { await reader.cancel(); } catch { /* ignore */ }
+              const abortErr = createProviderError('gemini', 'Request aborted during REST streaming.', {
+                code: 'ABORTED',
+                callerAborted: true
+              });
+              abortErr.partialOutput = emittedAnyChunk;
+              throw abortErr;
+            }
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || '';
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line.startsWith('data:')) continue;
+              const jsonStr = line.slice(5).trim();
+              if (!jsonStr || jsonStr === '[DONE]') continue;
+              try {
+                const parsed = JSON.parse(jsonStr);
+                if (parsed?.usageMetadata) lastUsageMetadata = parsed.usageMetadata;
+                if (parsed?.candidates?.[0]?.groundingMetadata) {
+                  lastGroundingMetadata = parsed.candidates[0].groundingMetadata;
+                }
+                const delta = extractChunkText(parsed);
+                if (delta.length > 0) {
+                  emittedAnyChunk = true;
+                  fullText += delta;
+                  if (typeof onToken === 'function') {
+                    onToken(delta);
+                  }
+                }
+              } catch {
+                // Ignore incomplete/non-JSON SSE frames
+              }
+            }
+          }
+
+          if (fullText.length > 0) {
+            console.log(`[AI GEMINI RESULT] (REST stream) success: true, model: ${restFallbackModel}, HTTP status: ${res.status}`);
+            const finalText = formatGroundingCitations(fullText, lastGroundingMetadata);
+            if (finalText.length > fullText.length && typeof onToken === 'function') {
+              onToken(finalText.slice(fullText.length));
+            }
+            return {
+              text: finalText,
+              usage: parseGeminiUsage(lastUsageMetadata),
+              provider: 'gemini',
+              model: restFallbackModel
+            };
+          }
+
+          lastError = createProviderError('gemini', `Empty or malformed REST stream response (${res.status})`, {
+            status: res.status || null,
+            code: 'MALFORMED_RESPONSE'
+          });
+        } else {
+          const data = await res.json();
+          const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+
+          if (res.ok && typeof candidateText === 'string' && candidateText.length > 0) {
+            console.log(`[AI GEMINI RESULT] success: true (REST API), model: ${restFallbackModel}, HTTP status: ${res.status}`);
+            const metadata = data.candidates[0].groundingMetadata;
+            const finalText = formatGroundingCitations(candidateText, metadata);
+            if (stream && typeof onToken === 'function') {
+              onToken(finalText);
+            }
+            return {
+              text: finalText,
+              usage: parseGeminiUsage(data.usageMetadata),
+              provider: 'gemini',
+              model: restFallbackModel
+            };
+          }
+
+          const status = data?.error?.code || res.status || null;
+          const safeMsg = redactSecret(data?.error?.message || `Malformed or empty REST response (${res.status})`, apiKey);
+          console.warn(
+            `[AI GEMINI RESULT] REST model: ${restFallbackModel}, success: false, HTTP status: ${status || 'ERR'}, error message: "${safeMsg.substring(0, 180)}"`
+          );
+
+          lastError = createProviderError('gemini', safeMsg, {
+            status,
+            code: isAuthStatus(status) ? 'AUTH_ERROR' : status === 429 ? 'RATE_LIMIT' : 'MALFORMED_RESPONSE',
+            secret: apiKey
+          });
         }
-
-        const status = data?.error?.code || res.status || null;
-        const safeMsg = redactSecret(data?.error?.message || `Malformed or empty REST response (${res.status})`, apiKey);
-        console.warn(
-          `[AI GEMINI RESULT] REST model: ${restFallbackModel}, success: false, HTTP status: ${status || 'ERR'}, error message: "${safeMsg.substring(0, 180)}"`
-        );
-
-        lastError = createProviderError('gemini', safeMsg, {
-          status,
-          code: isAuthStatus(status) ? 'AUTH_ERROR' : status === 429 ? 'RATE_LIMIT' : 'MALFORMED_RESPONSE',
-          secret: apiKey
-        });
       } catch (restErr) {
+        if (restErr?.name === 'ProviderError') {
+          throw restErr;
+        }
         const safeMsg = redactSecret(restErr?.message || 'REST fallback failed', apiKey);
         console.warn(`[AI GEMINI RESULT] REST model ${restFallbackModel} fetch skipped: ${safeMsg}`);
         lastError = createProviderError('gemini', safeMsg, {
-          code: restErr?.name === 'AbortError' ? 'TIMEOUT' : 'PROVIDER_ERROR',
+          code: signal?.aborted ? 'ABORTED' : restErr?.name === 'AbortError' ? 'TIMEOUT' : 'PROVIDER_ERROR',
+          callerAborted: Boolean(signal?.aborted),
           secret: apiKey,
           cause: restErr
         });
+        if (emittedAnyChunk) {
+          lastError.partialOutput = true;
+        }
       }
 
       throw lastError || createProviderError('gemini', 'Gemini generation failed.');

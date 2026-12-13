@@ -9,7 +9,7 @@ import { requireAuth } from '../middleware/requireAuth.js';
 import { optionalAuth } from '../middleware/optionalAuth.js';
 import { aiLimiter, guestGenerateLimiter } from '../middleware/rateLimit.js';
 import { validateBody, validateQuery } from '../middleware/validate.js';
-import { generateAIResponse, processCodeAssistantTaskDetailed } from '../services/aiService.js';
+import { generateAIResponse, generateAIResponseStream, processCodeAssistantTaskDetailed } from '../services/aiService.js';
 import { generateAIImage } from '../services/imageService.js';
 import { translateText } from '../services/translationService.js';
 import { getUserMemories, saveMemory, deleteMemory, clearUserMemories } from '../services/memoryService.js';
@@ -357,6 +357,234 @@ router.post(
       }
       console.error('Error generating AI response:', err.message);
       res.status(500).json({ error: 'Failed to generate AI response.' });
+    }
+  }
+);
+
+// POST /api/chat/generate/stream - Real-time SSE AI response streaming (Phase 2.9)
+router.post(
+  '/generate/stream',
+  uploadBodyParser,
+  optionalAuth,
+  generateRateLimit,
+  validateBody({
+    prompt: { type: 'string', maxLength: 50000 },
+    history: { type: 'array', maxItems: 100 },
+    attachments: { type: 'array', maxItems: 10 },
+    model: { type: 'string', maxLength: 64 },
+    conversationId: { type: 'string', maxLength: 64 },
+    targetLanguage: { type: 'string', maxLength: 32 },
+    language: { type: 'string', maxLength: 32 }
+  }),
+  async (req, res) => {
+    const io = req.app.get('io');
+    const startTime = Date.now();
+    const generationId = crypto.randomUUID();
+    const { prompt, history, attachments, model, conversationId, targetLanguage, language } = req.body;
+
+    if (!prompt && (!attachments || attachments.length === 0)) {
+      return res.status(400).json({ error: 'Prompt or attachment is required.' });
+    }
+
+    const persistenceUserId = req.isGuest ? null : req.user.id;
+    const analyticsUserId = req.isGuest ? req.guestId : req.user.id;
+    const userRoom = !req.isGuest && req.user?.id ? getUserRoom(req.user.id) : null;
+    const chosenLang = targetLanguage || language || 'en';
+    const detectedCmd = (prompt && prompt.trim().startsWith('/')) ? prompt.trim().split(' ')[0] : null;
+
+    // Set SSE response headers
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    const abortController = new AbortController();
+    let closed = false;
+    let terminalSent = false;
+    let streamedText = '';
+
+    const handleDisconnect = () => {
+      if (!res.writableEnded) {
+        closed = true;
+        abortController.abort();
+      }
+    };
+
+    res.on('close', handleDisconnect);
+    req.on('aborted', handleDisconnect);
+
+    const sendEvent = (eventName, payload) => {
+      if (closed || res.writableEnded || res.destroyed) return false;
+      const isTerminal = eventName === 'done' || eventName === 'error';
+      if (isTerminal) {
+        if (terminalSent) return false;
+        terminalSent = true;
+      }
+      try {
+        res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+        if (typeof res.flush === 'function') {
+          res.flush();
+        }
+        return true;
+      } catch {
+        closed = true;
+        return false;
+      }
+    };
+
+    if (io && userRoom) {
+      io.to(userRoom).emit('bot_typing_start', { model: model || 'auto' });
+    }
+
+    sendEvent('start', {
+      generationId,
+      requestedModel: model || 'auto',
+      timestamp: new Date().toISOString()
+    });
+
+    try {
+      const result = await generateAIResponseStream(
+        prompt || '',
+        history || [],
+        attachments || [],
+        model || 'auto',
+        persistenceUserId,
+        chosenLang,
+        {
+          signal: abortController.signal,
+          onToken: (delta) => {
+            if (closed || abortController.signal.aborted) return;
+            streamedText += delta;
+            sendEvent('token', { delta });
+          }
+        }
+      );
+
+      const latencyMs = Math.max(0, Date.now() - startTime);
+      const aiResponse = typeof result === 'string' ? result : result.response;
+      const newMemories = req.isGuest ? [] : (result.newMemories || []);
+      const userMemories = req.isGuest ? [] : (result.userMemories || []);
+      const actualProvider = result?.provider ?? null;
+      const actualModel = result?.model ?? null;
+      const actualUsage = result?.usage ?? null;
+      const fallbackFrom = result?.fallbackFrom ?? null;
+      const streamed = Boolean(result?.streamed);
+      const generationSucceeded = Boolean(actualProvider);
+
+      // Optional single-pass message persistence when conversationId is provided by an authenticated user
+      let persistedConversationId = null;
+      let persistedAssistantMessageId = null;
+      if (!req.isGuest && conversationId && isMongoConnected() && mongoose.Types.ObjectId.isValid(conversationId)) {
+        const conv = await ConversationRepo.findByIdForUser(conversationId, req.user.id);
+        if (conv) {
+          persistedConversationId = conv._id;
+          await MessageRepo.create({
+            conversationId: conv._id,
+            userId: req.user.id,
+            role: 'user',
+            content: prompt || ''
+          });
+          const assistantMsg = await MessageRepo.create({
+            conversationId: conv._id,
+            userId: req.user.id,
+            role: 'assistant',
+            content: aiResponse || '',
+            provider: actualProvider,
+            model: actualModel,
+            fallbackFrom,
+            generationId,
+            latencyMs,
+            usage: actualUsage
+          });
+          persistedAssistantMessageId = assistantMsg._id;
+          await ConversationRepo.touchOnNewMessage(conv._id, req.user.id, 2);
+        }
+      }
+
+      await analyticsService.trackGeneration({
+        generationId,
+        userId: analyticsUserId,
+        isGuest: req.isGuest,
+        conversationId: persistedConversationId,
+        messageId: persistedAssistantMessageId,
+        provider: actualProvider,
+        model: actualModel,
+        fallbackFrom,
+        usage: actualUsage,
+        latencyMs,
+        command: detectedCmd,
+        language: chosenLang,
+        requestType: actualProvider === 'tool' ? 'tool' : 'chat',
+        status: generationSucceeded ? 'ok' : 'error'
+      });
+
+      const metaPayload = {
+        generationId,
+        provider: actualProvider,
+        model: actualModel,
+        usage: actualUsage,
+        fallbackFrom,
+        latencyMs,
+        streamed,
+        newMemories,
+        totalMemoriesCount: userMemories.length,
+        ...(persistedAssistantMessageId ? { messageId: persistedAssistantMessageId.toString() } : {})
+      };
+
+      sendEvent('metadata', metaPayload);
+      sendEvent('done', {
+        ...metaPayload,
+        response: aiResponse
+      });
+
+      if (io && userRoom) {
+        io.to(userRoom).emit('bot_typing_stop');
+      }
+    } catch (err) {
+      const latencyMs = Math.max(0, Date.now() - startTime);
+      const wasAborted = Boolean(closed || abortController.signal.aborted || err?.callerAborted || err?.code === 'ABORTED');
+
+      // Record cancelled / failed stream with non-success status (never counted as successful generation)
+      await analyticsService.trackGeneration({
+        generationId,
+        userId: analyticsUserId,
+        isGuest: req.isGuest,
+        conversationId: null,
+        messageId: null,
+        provider: err?.provider && err.provider !== 'router' ? err.provider : null,
+        model: null,
+        fallbackFrom: null,
+        usage: null,
+        latencyMs,
+        command: detectedCmd,
+        language: chosenLang,
+        requestType: 'chat',
+        status: 'error'
+      }).catch(() => {});
+
+      if (io && userRoom) {
+        io.to(userRoom).emit('bot_typing_stop');
+      }
+
+      if (!wasAborted) {
+        console.error('Error streaming AI response:', err?.code || 'STREAM_ERROR');
+        sendEvent('error', {
+          generationId,
+          error: 'Failed to stream AI response.',
+          code: err?.code || 'STREAM_ERROR',
+          partial: streamedText.length > 0
+        });
+      }
+    } finally {
+      res.off('close', handleDisconnect);
+      req.off('aborted', handleDisconnect);
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
     }
   }
 );

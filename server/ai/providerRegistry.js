@@ -50,6 +50,12 @@ export function createProviderRegistry() {
       );
     },
 
+    supportsStreaming(providerId) {
+      const normalizedId = typeof providerId === 'string' ? providerId.trim().toLowerCase() : '';
+      const provider = providers.get(normalizedId);
+      return Boolean(provider?.capabilities?.streaming);
+    },
+
     async generate(providerId, request = {}) {
       const normalizedId = typeof providerId === 'string' ? providerId.trim().toLowerCase() : '';
       const provider = providers.get(normalizedId);
