@@ -9,7 +9,7 @@ import { requireAuth } from '../middleware/requireAuth.js';
 import { optionalAuth } from '../middleware/optionalAuth.js';
 import { aiLimiter, guestGenerateLimiter } from '../middleware/rateLimit.js';
 import { validateBody, validateQuery } from '../middleware/validate.js';
-import { generateAIResponse, processCodeAssistantTask } from '../services/aiService.js';
+import { generateAIResponse, processCodeAssistantTaskDetailed } from '../services/aiService.js';
 import { generateAIImage } from '../services/imageService.js';
 import { translateText } from '../services/translationService.js';
 import { getUserMemories, saveMemory, deleteMemory, clearUserMemories } from '../services/memoryService.js';
@@ -172,18 +172,46 @@ router.post(
     model: { type: 'string', maxLength: 32 }
   }),
   async (req, res) => {
+    const startTime = Date.now();
     try {
       const { code, language, mode, model } = req.body;
-      const analysis = await processCodeAssistantTask(
+      const result = await processCodeAssistantTaskDetailed(
         code,
         language || 'auto',
         mode || 'full',
         model || 'auto'
       );
-      analyticsService.trackFeature('code_assistant', model || 'auto', req.user.id);
-      analyticsService.trackMessage({ userId: req.user.id, model: model || 'auto', command: '/code' });
+      const latencyMs = Math.max(0, Date.now() - startTime);
 
-      res.json({ analysis });
+      if (result.isOffline) {
+        // Offline heuristic analysis must NOT be recorded as an external AI generation
+        await analyticsService.trackFeature('offline_code_analysis', null, req.user.id, null);
+      } else {
+        await analyticsService.trackFeature('code_assistant', result.model, req.user.id, result.provider);
+        await analyticsService.trackGeneration({
+          generationId: crypto.randomUUID(),
+          userId: req.user.id,
+          isGuest: false,
+          provider: result.provider,
+          model: result.model,
+          fallbackFrom: result.fallbackFrom,
+          usage: result.usage,
+          latencyMs,
+          command: '/code',
+          requestType: 'code-assistant',
+          status: 'ok'
+        });
+      }
+
+      res.json({
+        analysis: result.analysis,
+        isOffline: result.isOffline,
+        analysisSource: result.analysisSource,
+        provider: result.provider,
+        model: result.model,
+        usage: result.usage,
+        fallbackFrom: result.fallbackFrom
+      });
     } catch (err) {
       console.error('Error in code assistant endpoint:', err.message);
       res.status(500).json({ error: 'Failed to complete code assistant analysis.' });
