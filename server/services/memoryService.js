@@ -1,7 +1,9 @@
+import crypto from 'crypto';
 import { MemoryRepo } from '../repositories/MemoryRepo.js';
 import { isMongoConnected } from '../db/mongo.js';
 import { config } from '../config/index.js';
 import { jsonReadFallback } from '../db/jsonFallback.js';
+import { extractStructuredMemories } from '../ai/memoryExtractor.js';
 
 /**
  * Fetch all memories stored for a user (MongoDB primary; optional read-only JSON fallback if configured)
@@ -45,7 +47,14 @@ export async function getUserMemories(userId) {
 /**
  * Save or update a memory item in MongoDB (no dual-write to JSON).
  */
-export async function saveMemory(userId, key, value, rawText = '', category = 'fact') {
+export async function saveMemory(
+  userId,
+  key,
+  value,
+  rawText = '',
+  category = 'fact',
+  { source = 'extracted', confidence = 1 } = {}
+) {
   if (!userId || !key || !value) return null;
 
   if (!isMongoConnected()) {
@@ -60,7 +69,8 @@ export async function saveMemory(userId, key, value, rawText = '', category = 'f
     value: cleanValue,
     rawText: rawText || `User memory: ${cleanKey} = ${cleanValue}`,
     category: category || 'fact',
-    source: 'extracted'
+    source,
+    confidence
   });
 
   return savedDoc
@@ -71,6 +81,7 @@ export async function saveMemory(userId, key, value, rawText = '', category = 'f
         value: savedDoc.value,
         category: savedDoc.category,
         rawText: savedDoc.rawText,
+        confidence: savedDoc.confidence ?? 1,
         source: 'MongoDB'
       }
     : null;
@@ -96,7 +107,182 @@ export async function clearUserMemories(userId) {
     throw new Error('Database unavailable: cannot clear memories.');
   }
   await MemoryRepo.clearForUser(String(userId));
+  clearPendingMemories(String(userId));
   return true;
+}
+
+// --- Phase 3.2: Per-User Pending Memory Confirmation Store (never persisted until confirmed) ---
+const PENDING_TTL_MS = 30 * 60 * 1000;
+const MAX_PENDING_PER_USER = 20;
+const pendingStoreByUser = new Map();
+
+function prunePendingForUser(userId) {
+  const key = String(userId);
+  const list = pendingStoreByUser.get(key);
+  if (!list) return [];
+  const now = Date.now();
+  const active = list.filter((entry) => now < entry.expiresAt);
+  if (active.length === 0) {
+    pendingStoreByUser.delete(key);
+  } else {
+    pendingStoreByUser.set(key, active);
+  }
+  return active;
+}
+
+function formatPendingForClient(entry) {
+  return {
+    id: entry.id,
+    key: entry.key,
+    value: entry.value,
+    category: entry.category,
+    confidence: entry.confidence,
+    reason: entry.reason,
+    requiresConfirmation: true,
+    conflictWith: entry.conflictWith || null,
+    createdAt: entry.createdAt
+  };
+}
+
+export function stagePendingMemories(userId, candidates = [], rawText = '') {
+  if (!userId || !Array.isArray(candidates) || candidates.length === 0) return [];
+  const uid = String(userId);
+  const current = prunePendingForUser(uid);
+  const newlyStaged = [];
+
+  for (const cand of candidates) {
+    if (!cand?.key || !cand?.value) continue;
+    const dup = current.find(
+      (e) => e.key === cand.key && e.value.toLowerCase() === cand.value.toLowerCase()
+    );
+    if (dup) continue;
+
+    const entry = {
+      id: crypto.randomUUID(),
+      userId: uid,
+      key: cand.key,
+      value: cand.value,
+      category: cand.category || 'fact',
+      confidence: typeof cand.confidence === 'number' ? cand.confidence : 0.7,
+      reason: cand.reason || '',
+      conflictWith: cand.conflictWith || null,
+      rawText: rawText || '',
+      createdAt: new Date().toISOString(),
+      expiresAt: Date.now() + PENDING_TTL_MS
+    };
+
+    current.push(entry);
+    newlyStaged.push(formatPendingForClient(entry));
+  }
+
+  while (current.length > MAX_PENDING_PER_USER) {
+    current.shift();
+  }
+  if (current.length > 0) {
+    pendingStoreByUser.set(uid, current);
+  }
+  return newlyStaged;
+}
+
+export function getPendingMemories(userId) {
+  if (!userId) return [];
+  return prunePendingForUser(String(userId)).map(formatPendingForClient);
+}
+
+export async function confirmPendingMemory(userId, candidateId) {
+  if (!userId || !candidateId) return null;
+  const uid = String(userId);
+  const list = prunePendingForUser(uid);
+  const idx = list.findIndex((e) => e.id === candidateId && e.userId === uid);
+  if (idx === -1) return null;
+
+  const [entry] = list.splice(idx, 1);
+  if (list.length === 0) pendingStoreByUser.delete(uid);
+  else pendingStoreByUser.set(uid, list);
+
+  return saveMemory(uid, entry.key, entry.value, entry.rawText, entry.category, {
+    source: 'extracted',
+    confidence: entry.confidence
+  });
+}
+
+export function rejectPendingMemory(userId, candidateId) {
+  if (!userId || !candidateId) return false;
+  const uid = String(userId);
+  const list = prunePendingForUser(uid);
+  const idx = list.findIndex((e) => e.id === candidateId && e.userId === uid);
+  if (idx === -1) return false;
+
+  list.splice(idx, 1);
+  if (list.length === 0) pendingStoreByUser.delete(uid);
+  else pendingStoreByUser.set(uid, list);
+  return true;
+}
+
+export function clearPendingMemories(userId = null) {
+  if (userId) {
+    pendingStoreByUser.delete(String(userId));
+  } else {
+    pendingStoreByUser.clear();
+  }
+}
+
+/**
+ * Phase 3.2: LLM-assisted structured memory extraction pipeline with pre-filter,
+ * JSON schema validation, conflict protection, auto-persistence for high-confidence items,
+ * and staging for low-confidence/conflicting items awaiting user confirmation.
+ */
+export async function extractMemoriesWithPipeline(
+  prompt,
+  userId,
+  { history = [], existingMemories = null, requestedModel = 'auto', llmInvoke = null, signal = null } = {}
+) {
+  if (!prompt || typeof prompt !== 'string' || !userId) {
+    return { savedMemories: [], pendingMemories: [], skipped: true, usedLLM: false };
+  }
+
+  const uid = String(userId);
+  const currentMemories = Array.isArray(existingMemories)
+    ? existingMemories
+    : await getUserMemories(uid).catch(() => []);
+
+  const extracted = await extractStructuredMemories({
+    prompt,
+    history,
+    existingMemories: currentMemories,
+    requestedModel,
+    llmInvoke,
+    signal
+  });
+
+  if (extracted.skipped) {
+    return {
+      savedMemories: [],
+      pendingMemories: [],
+      skipped: true,
+      usedLLM: false
+    };
+  }
+
+  const savedMemories = [];
+  for (const item of extracted.autoPersist) {
+    const saved = await saveMemory(uid, item.key, item.value, prompt.trim(), item.category, {
+      source: 'extracted',
+      confidence: item.confidence
+    });
+    if (saved) {
+      savedMemories.push(saved);
+    }
+  }
+
+  const pendingMemories = stagePendingMemories(uid, extracted.pendingConfirmation, prompt.trim());
+
+  return {
+    savedMemories,
+    pendingMemories,
+    skipped: false,
+    usedLLM: extracted.usedLLM
+  };
 }
 
 /**

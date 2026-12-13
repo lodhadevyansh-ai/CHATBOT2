@@ -1055,8 +1055,11 @@ function App() {
   const [isRealTimeModalOpen, setIsRealTimeModalOpen] = useState(false);
   const [pingLatency, setPingLatency] = useState(0);
 
-  // AI Memory State (Phase 10)
+  // AI Memory State (Phase 10 & Phase 3.2 Pending Confirmation)
   const [memories, setMemories] = useState([]);
+  const [pendingMemories, setPendingMemories] = useState([]);
+  const [confirmingMemoryId, setConfirmingMemoryId] = useState(null);
+  const [pendingMemoryError, setPendingMemoryError] = useState(null);
   const [mongoStatus, setMongoStatus] = useState({});
   const [isMemoryModalOpen, setIsMemoryModalOpen] = useState(false);
   const [memoryToast, setMemoryToast] = useState(null);
@@ -1157,6 +1160,7 @@ function App() {
   const fetchMemories = async () => {
     if (!token) {
       setMemories([]);
+      setPendingMemories([]);
       return;
     }
     try {
@@ -1165,10 +1169,58 @@ function App() {
       if (res.ok) {
         const data = await res.json();
         setMemories(data.memories || []);
+        if (Array.isArray(data.pendingMemories)) {
+          setPendingMemories(data.pendingMemories);
+        }
         setMongoStatus(data.mongoStatus || {});
       }
     } catch (err) {
       console.warn('Failed to fetch memories:', err);
+    }
+  };
+
+  const handleConfirmPendingMemory = async (candidateId) => {
+    if (!token || !candidateId || confirmingMemoryId === candidateId) return;
+    setConfirmingMemoryId(candidateId);
+    setPendingMemoryError(null);
+    try {
+      const res = await fetch(`/api/chat/memory/pending/${encodeURIComponent(candidateId)}/confirm`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setPendingMemories(Array.isArray(data.pendingMemories) ? data.pendingMemories : []);
+        fetchMemories();
+      } else {
+        setPendingMemoryError('Could not confirm memory. Please try again.');
+      }
+    } catch {
+      setPendingMemoryError('Network error while confirming memory.');
+    } finally {
+      setConfirmingMemoryId(null);
+    }
+  };
+
+  const handleRejectPendingMemory = async (candidateId) => {
+    if (!token || !candidateId || confirmingMemoryId === candidateId) return;
+    setConfirmingMemoryId(candidateId);
+    setPendingMemoryError(null);
+    try {
+      const res = await fetch(`/api/chat/memory/pending/${encodeURIComponent(candidateId)}/reject`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setPendingMemories(Array.isArray(data.pendingMemories) ? data.pendingMemories : []);
+      } else {
+        setPendingMemoryError('Could not dismiss memory suggestion.');
+      }
+    } catch {
+      setPendingMemoryError('Network error while dismissing memory suggestion.');
+    } finally {
+      setConfirmingMemoryId(null);
     }
   };
 
@@ -1637,6 +1689,19 @@ function App() {
         setTimeout(() => setMemoryToast(null), 5000);
         fetchMemories();
       }
+
+      if (token && Array.isArray(finalMeta.pendingMemories) && finalMeta.pendingMemories.length > 0) {
+        setPendingMemories((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id));
+          const merged = [...prev];
+          for (const item of finalMeta.pendingMemories) {
+            if (item?.id && !existingIds.has(item.id)) {
+              merged.push(item);
+            }
+          }
+          return merged;
+        });
+      }
     } catch (err) {
       if (controller.signal.aborted || err?.aborted || err?.name === 'AbortError') {
         wasAborted = true;
@@ -1988,6 +2053,37 @@ function App() {
             </div>
           )}
 
+          {token && pendingMemories.length > 0 && (
+            <div className="pending-memory-banner" role="status">
+              <div className="pending-memory-banner-text">
+                <strong>🧠 Confirm memory?</strong>{' '}
+                Save <code>{pendingMemories[0].key}</code> = &quot;{pendingMemories[0].value}&quot;
+                {pendingMemories[0].conflictWith
+                  ? ` (replaces "${pendingMemories[0].conflictWith.existingValue}")`
+                  : ''}
+                {pendingMemoryError && <span className="pending-memory-error"> — {pendingMemoryError}</span>}
+              </div>
+              <div className="pending-memory-banner-actions">
+                <button
+                  type="button"
+                  className="btn-confirm-pending"
+                  disabled={confirmingMemoryId === pendingMemories[0].id}
+                  onClick={() => handleConfirmPendingMemory(pendingMemories[0].id)}
+                >
+                  {confirmingMemoryId === pendingMemories[0].id ? 'Saving...' : 'Confirm'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-reject-pending"
+                  disabled={confirmingMemoryId === pendingMemories[0].id}
+                  onClick={() => handleRejectPendingMemory(pendingMemories[0].id)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
           {!isBottom && (
             <ChatInput
               onSendMessage={handleSendMessage}
@@ -2102,10 +2198,14 @@ function App() {
         isOpen={isMemoryModalOpen}
         onClose={() => setIsMemoryModalOpen(false)}
         memories={memories}
+        pendingMemories={pendingMemories}
         mongoStatus={mongoStatus}
         onAddMemory={handleAddMemory}
         onDeleteMemory={handleDeleteMemory}
         onClearAllMemories={handleClearAllMemories}
+        onConfirmPendingMemory={handleConfirmPendingMemory}
+        onRejectPendingMemory={handleRejectPendingMemory}
+        confirmingMemoryId={confirmingMemoryId}
       />
 
       <PromptLibraryModal

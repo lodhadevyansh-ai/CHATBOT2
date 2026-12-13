@@ -1,6 +1,6 @@
 import { executeToolIfMatched } from './toolsService.js';
 import { parseAttachment } from './fileParserService.js';
-import { extractMemoriesFromPrompt, getUserMemories } from './memoryService.js';
+import { extractMemoriesWithPipeline, getUserMemories } from './memoryService.js';
 import { getLanguageSystemInstruction } from './translationService.js';
 import { modelRouter } from '../ai/modelRouter.js';
 import { buildContext } from '../ai/contextBuilder.js';
@@ -329,7 +329,6 @@ export function generateAIResponse(
       const toolResult = await executeToolIfMatched(prompt);
       if (toolResult) {
         console.log(`[AI FINAL] response source: Instant Tool Match ("${prompt}")`);
-        extractMemoriesFromPrompt(prompt, userId).catch(() => {});
         const userMemories = await getUserMemories(userId).catch(() => []);
 
         let finalToolResponse = toolResult;
@@ -339,6 +338,7 @@ export function generateAIResponse(
         return {
           response: finalToolResponse,
           newMemories: [],
+          pendingMemories: [],
           userMemories,
           provider: 'tool',
           model: 'local-tool',
@@ -364,7 +364,14 @@ export function generateAIResponse(
       throw abortErr;
     }
 
-    const memoryExtractionPromise = extractMemoriesFromPrompt(prompt, userId).catch(() => []);
+    const memoryExtractionPromise = userId
+      ? extractMemoriesWithPipeline(prompt, userId, {
+          history,
+          existingMemories: userMemories,
+          requestedModel: modelProvider || 'auto',
+          signal
+        }).catch(() => ({ savedMemories: [], pendingMemories: [] }))
+      : Promise.resolve({ savedMemories: [], pendingMemories: [] });
     const langInstruction = getLanguageSystemInstruction(targetLanguage);
 
     // Prepare structured document parts & image parts for contextBuilder
@@ -528,14 +535,17 @@ export function generateAIResponse(
 
     // PATH C / TRANSPARENT ERROR NOTICE HANDLING
     if (!aiResult) {
-      const newlySavedMemories = await memoryExtractionPromise;
+      const memResult = await memoryExtractionPromise;
+      const newlySavedMemories = Array.isArray(memResult?.savedMemories) ? memResult.savedMemories : [];
+      const pendingMemories = Array.isArray(memResult?.pendingMemories) ? memResult.pendingMemories : [];
 
       if (routingError && (routingError.code === 'INVALID_MODEL' || routingError.code === 'PROVIDER_MODEL_MISMATCH' || routingError.code === 'CAPABILITY_NOT_SUPPORTED')) {
         const noticeText = `⚠️ **AI Service Notice**: ${routingError.message}`;
         if (stream && wrappedOnToken) wrappedOnToken(noticeText);
         return {
           response: noticeText,
-          newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
+          newMemories: newlySavedMemories,
+          pendingMemories,
           userMemories,
           ...responseMeta
         };
@@ -551,7 +561,8 @@ To ensure accuracy and prevent providing outdated or fabricated answers, I canno
         if (stream && wrappedOnToken) wrappedOnToken(noticeText);
         return {
           response: noticeText,
-          newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
+          newMemories: newlySavedMemories,
+          pendingMemories,
           userMemories,
           ...responseMeta
         };
@@ -570,7 +581,8 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
         if (stream && wrappedOnToken) wrappedOnToken(noticeText);
         return {
           response: noticeText,
-          newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
+          newMemories: newlySavedMemories,
+          pendingMemories,
           userMemories,
           ...responseMeta
         };
@@ -581,10 +593,11 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
 
     // Native LLM output language (via contextBuilder system instruction) is the single primary
     // response-language mechanism (Phase 2.12) — no post-hoc re-translation of LLM answers.
-    const newlySavedMemories = await memoryExtractionPromise;
+    const memResult = await memoryExtractionPromise;
     return {
       response: aiResult,
-      newMemories: Array.isArray(newlySavedMemories) ? newlySavedMemories : [],
+      newMemories: Array.isArray(memResult?.savedMemories) ? memResult.savedMemories : [],
+      pendingMemories: Array.isArray(memResult?.pendingMemories) ? memResult.pendingMemories : [],
       userMemories,
       ...responseMeta
     };

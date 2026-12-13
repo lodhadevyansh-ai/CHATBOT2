@@ -6,10 +6,14 @@ export function AIMemoryModal({
   isOpen,
   onClose,
   memories = [],
+  pendingMemories = [],
   mongoStatus = {},
   onAddMemory,
   onDeleteMemory,
-  onClearAllMemories
+  onClearAllMemories,
+  onConfirmPendingMemory,
+  onRejectPendingMemory,
+  confirmingMemoryId = null
 }) {
   const [newKey, setNewKey] = useState('');
   const [newVal, setNewVal] = useState('');
@@ -84,6 +88,56 @@ export function AIMemoryModal({
               + Add Memory
             </button>
           </form>
+
+          {pendingMemories.length > 0 && (
+            <div className="memory-pending-section">
+              <div className="memory-section-header">
+                <span className="memory-count-title">
+                  Pending Confirmation ({pendingMemories.length})
+                </span>
+              </div>
+              <div className="memory-items-grid">
+                {pendingMemories.map((cand) => {
+                  const isBusy = confirmingMemoryId === cand.id;
+                  return (
+                    <div key={cand.id} className="memory-card memory-card-pending">
+                      <div className="memory-card-main">
+                        <div className="memory-card-key-row">
+                          <span className="memory-key-name">{cand.key}</span>
+                          <span className="memory-category-tag">{cand.category || 'fact'}</span>
+                        </div>
+                        <div className="memory-val-text">{cand.value}</div>
+                        {cand.conflictWith && (
+                          <span className="memory-source-tag">
+                            Replaces existing: &quot;{cand.conflictWith.existingValue}&quot;
+                          </span>
+                        )}
+                        {cand.reason && <span className="memory-source-tag">{cand.reason}</span>}
+                      </div>
+                      <div className="memory-pending-actions">
+                        <button
+                          type="button"
+                          className="btn-add-memory"
+                          disabled={isBusy}
+                          onClick={() => onConfirmPendingMemory && onConfirmPendingMemory(cand.id)}
+                        >
+                          {isBusy ? 'Saving...' : 'Confirm'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-delete-memory-item"
+                          disabled={isBusy}
+                          onClick={() => onRejectPendingMemory && onRejectPendingMemory(cand.id)}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="memory-list-section">
             <div className="memory-section-header">

@@ -724,3 +724,47 @@ html, body {
   padding: 4px 6px;
   font-size: 0.76rem;
 }
+
+/* Phase 3.2: Pending low-confidence memory confirmation banner */
+.pending-memory-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  margin: 0 16px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  font-size: 0.82rem;
+}
+
+.pending-memory-banner-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-confirm-pending,
+.btn-reject-pending {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.btn-confirm-pending {
+  background: var(--accent-primary);
+  color: #ffffff;
+  border: none;
+}
+
+.btn-reject-pending {
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+}
+
+.pending-memory-error {
+  color: #ef4444;
+}

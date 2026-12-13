@@ -16,7 +16,15 @@ import {
   isValidLanguageCode,
   normalizeLanguageCode
 } from '../services/translationService.js';
-import { getUserMemories, saveMemory, deleteMemory, clearUserMemories } from '../services/memoryService.js';
+import {
+  getUserMemories,
+  saveMemory,
+  deleteMemory,
+  clearUserMemories,
+  getPendingMemories,
+  confirmPendingMemory,
+  rejectPendingMemory
+} from '../services/memoryService.js';
 import { analyticsService } from '../services/analyticsService.js';
 import {
   resolveOrValidateConversation,
@@ -356,6 +364,7 @@ router.post(
       const latencyMs = Math.max(0, Date.now() - startTime);
       const aiResponse = typeof result === 'string' ? result : result.response;
       const newMemories = req.isGuest ? [] : (result.newMemories || []);
+      const pendingMemories = req.isGuest ? [] : (result.pendingMemories || []);
       const userMemories = req.isGuest ? [] : (result.userMemories || []);
       const actualProvider = result?.provider ?? null;
       const actualModel = result?.model ?? null;
@@ -432,6 +441,7 @@ router.post(
       res.json({
         response: aiResponse,
         newMemories: newMemories,
+        pendingMemories: pendingMemories,
         totalMemoriesCount: userMemories.length,
         generationId,
         provider: actualProvider,
@@ -628,6 +638,7 @@ router.post(
       const latencyMs = Math.max(0, Date.now() - startTime);
       const aiResponse = typeof result === 'string' ? result : result.response;
       const newMemories = req.isGuest ? [] : (result.newMemories || []);
+      const pendingMemories = req.isGuest ? [] : (result.pendingMemories || []);
       const userMemories = req.isGuest ? [] : (result.userMemories || []);
       const actualProvider = result?.provider ?? null;
       const actualModel = result?.model ?? null;
@@ -685,6 +696,7 @@ router.post(
         latencyMs,
         streamed,
         newMemories,
+        pendingMemories,
         totalMemoriesCount: userMemories.length,
         ...(persisted
           ? {
@@ -757,12 +769,39 @@ router.post(
 router.get('/memory', requireAuth, async (req, res) => {
   try {
     const memories = await getUserMemories(req.user.id);
+    const pendingMemories = getPendingMemories(req.user.id);
     const mongoStatus = getMongoStatus();
-    res.json({ memories, mongoStatus });
+    res.json({ memories, pendingMemories, mongoStatus });
   } catch (err) {
     console.error('Error fetching AI memories:', err.message);
     res.status(500).json({ error: 'Failed to fetch AI memories.' });
   }
+});
+
+// Phase 3.2: Pending low-confidence memory confirmation endpoints (strictly authenticated & owner-scoped)
+router.get('/memory/pending', requireAuth, (req, res) => {
+  res.json({ pendingMemories: getPendingMemories(req.user.id) });
+});
+
+router.post('/memory/pending/:id/confirm', requireAuth, async (req, res) => {
+  try {
+    const saved = await confirmPendingMemory(req.user.id, req.params.id);
+    if (!saved) {
+      return res.status(404).json({ error: 'Pending memory candidate not found.' });
+    }
+    res.status(201).json({ memory: saved, pendingMemories: getPendingMemories(req.user.id) });
+  } catch (err) {
+    console.error('Error confirming pending memory:', err.message);
+    res.status(500).json({ error: 'Failed to confirm pending memory.' });
+  }
+});
+
+router.post('/memory/pending/:id/reject', requireAuth, (req, res) => {
+  const removed = rejectPendingMemory(req.user.id, req.params.id);
+  if (!removed) {
+    return res.status(404).json({ error: 'Pending memory candidate not found.' });
+  }
+  res.json({ rejected: true, pendingMemories: getPendingMemories(req.user.id) });
 });
 
 router.post(
