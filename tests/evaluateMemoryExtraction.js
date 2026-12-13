@@ -277,6 +277,108 @@ export function runEvaluation(dataset, extractorFn = detectMemoriesFromPrompt) {
   };
 }
 
+/**
+ * Async evaluation runner for multi-turn / LLM-assisted extractors (Phase 3.2 comparison).
+ * Uses the exact same dataset, labels, deduplication, and scoring rules as runEvaluation().
+ * `asyncExtractorFn({ prompt, history, example })` returns Promise<Array<{ key, value, category }>>.
+ */
+export async function runEvaluationAsync(dataset, asyncExtractorFn) {
+  validateFixture(dataset);
+
+  const results = [];
+  for (const example of dataset.examples) {
+    let prompt = '';
+    let history = [];
+    if (typeof example.input === 'string' && example.input.trim()) {
+      prompt = example.input.trim();
+    } else if (Array.isArray(example.conversation) && example.conversation.length > 0) {
+      const last = example.conversation[example.conversation.length - 1];
+      prompt = last?.content || '';
+      history = example.conversation.slice(0, -1);
+    }
+
+    const rawExtracted = await asyncExtractorFn({ prompt, history, example });
+    const extracted = deduplicateExtracted(rawExtracted);
+
+    let tp = 0;
+    let fp = 0;
+    let fn = 0;
+    let tn = 0;
+    const falsePositiveItems = [];
+
+    if (example.shouldRemember) {
+      let matchedGold = false;
+      for (const item of extracted) {
+        if (!matchedGold && matchesExpectedMemory(item, example.expectedMemory, example.expectedCategory)) {
+          tp += 1;
+          matchedGold = true;
+        } else {
+          fp += 1;
+          falsePositiveItems.push(item);
+        }
+      }
+      if (!matchedGold) fn += 1;
+    } else if (extracted.length === 0) {
+      tn += 1;
+    } else {
+      fp += extracted.length;
+      falsePositiveItems.push(...extracted);
+    }
+
+    results.push({
+      id: example.id,
+      group: example.group || 'unspecified',
+      input: example.input || example.conversation.map((m) => `${m.role}: ${m.content}`).join(' | '),
+      shouldRemember: example.shouldRemember,
+      expectedCategory: example.expectedCategory ?? null,
+      expectedMemory: example.expectedMemory ?? null,
+      extracted,
+      tp,
+      fp,
+      fn,
+      tn,
+      falsePositiveItems,
+      isFalseNegative: fn > 0,
+      isFalsePositive: fp > 0
+    });
+  }
+
+  const totals = results.reduce(
+    (acc, r) => {
+      acc.tp += r.tp;
+      acc.fp += r.fp;
+      acc.fn += r.fn;
+      acc.tn += r.tn;
+      return acc;
+    },
+    { tp: 0, fp: 0, fn: 0, tn: 0 }
+  );
+
+  const byGroup = {};
+  for (const r of results) {
+    if (!byGroup[r.group]) byGroup[r.group] = { count: 0, tp: 0, fp: 0, fn: 0, tn: 0 };
+    byGroup[r.group].count += 1;
+    byGroup[r.group].tp += r.tp;
+    byGroup[r.group].fp += r.fp;
+    byGroup[r.group].fn += r.fn;
+    byGroup[r.group].tn += r.tn;
+  }
+  for (const group of Object.keys(byGroup)) {
+    byGroup[group] = { count: byGroup[group].count, ...computeMetrics(byGroup[group]) };
+  }
+
+  return {
+    totalExamples: dataset.examples.length,
+    positiveExamples: dataset.examples.filter((e) => e.shouldRemember).length,
+    negativeExamples: dataset.examples.filter((e) => !e.shouldRemember).length,
+    metrics: computeMetrics(totals),
+    byGroup,
+    falsePositives: results.filter((r) => r.isFalsePositive),
+    falseNegatives: results.filter((r) => r.isFalseNegative),
+    results
+  };
+}
+
 export function loadFixture(fixturePath = DEFAULT_FIXTURE_PATH) {
   const raw = fs.readFileSync(fixturePath, 'utf8');
   return validateFixture(JSON.parse(raw));
