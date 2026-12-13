@@ -234,7 +234,8 @@ router.post(
     prompt: { type: 'string', maxLength: 50000 },
     history: { type: 'array', maxItems: 100 },
     attachments: { type: 'array', maxItems: 10 },
-    model: { type: 'string', maxLength: 64 },
+    model: { type: 'string', maxLength: 128 },
+    provider: { type: 'string', maxLength: 64 },
     conversationId: { type: 'string', maxLength: 64 },
     idempotencyKey: { type: 'string', maxLength: 128 },
     targetLanguage: { type: 'string', maxLength: 32 },
@@ -243,7 +244,7 @@ router.post(
   async (req, res) => {
     const io = req.app.get('io');
     const startTime = Date.now();
-    const { prompt, history, attachments, model, conversationId, idempotencyKey, targetLanguage, language } = req.body;
+    const { prompt, history, attachments, model, provider, conversationId, idempotencyKey, targetLanguage, language } = req.body;
     const generationId =
       typeof idempotencyKey === 'string' && idempotencyKey.trim()
         ? idempotencyKey.trim()
@@ -301,7 +302,8 @@ router.post(
         attachments || [],
         model || 'auto',
         persistenceUserId,
-        chosenLang
+        chosenLang,
+        { requestedProvider: provider || null }
       );
 
       const latencyMs = Math.max(0, Date.now() - startTime);
@@ -422,7 +424,8 @@ router.post(
     prompt: { type: 'string', maxLength: 50000 },
     history: { type: 'array', maxItems: 100 },
     attachments: { type: 'array', maxItems: 10 },
-    model: { type: 'string', maxLength: 64 },
+    model: { type: 'string', maxLength: 128 },
+    provider: { type: 'string', maxLength: 64 },
     conversationId: { type: 'string', maxLength: 64 },
     idempotencyKey: { type: 'string', maxLength: 128 },
     targetLanguage: { type: 'string', maxLength: 32 },
@@ -431,7 +434,7 @@ router.post(
   async (req, res) => {
     const io = req.app.get('io');
     const startTime = Date.now();
-    const { prompt, history, attachments, model, conversationId, idempotencyKey, targetLanguage, language } = req.body;
+    const { prompt, history, attachments, model, provider, conversationId, idempotencyKey, targetLanguage, language } = req.body;
     const generationId =
       typeof idempotencyKey === 'string' && idempotencyKey.trim()
         ? idempotencyKey.trim()
@@ -554,6 +557,7 @@ router.post(
         chosenLang,
         {
           signal: abortController.signal,
+          requestedProvider: provider || null,
           onToken: (delta) => {
             if (closed || abortController.signal.aborted) return;
             streamedText += delta;

@@ -1,5 +1,7 @@
 {
   "gemini": {
+    "label": "Google Gemini",
+    "subtitle": "Fast multimodal & live search",
     "defaultModel": "gemini-3.6-flash",
     "models": [
       "gemini-3.6-flash",
@@ -7,6 +9,12 @@
       "gemini-flash-latest",
       "gemini-pro-latest"
     ],
+    "modelLabels": {
+      "gemini-3.6-flash": "Gemini 3.6 Flash",
+      "gemini-3.5-flash": "Gemini 3.5 Flash",
+      "gemini-flash-latest": "Gemini Flash Latest",
+      "gemini-pro-latest": "Gemini Pro Latest"
+    },
     "restFallbackModel": "gemini-3.6-flash",
     "timeoutMs": 6000,
     "maxContextTokens": 128000,
@@ -20,10 +28,15 @@
     }
   },
   "openai": {
+    "label": "OpenAI",
+    "subtitle": "Reliable reasoning & vision",
     "defaultModel": "gpt-4o-mini",
     "models": [
       "gpt-4o-mini"
     ],
+    "modelLabels": {
+      "gpt-4o-mini": "GPT-4o Mini"
+    },
     "maxContextTokens": 128000,
     "capabilities": {
       "vision": true,
@@ -35,12 +48,19 @@
     }
   },
   "groq": {
+    "label": "Groq",
+    "subtitle": "Ultra-fast LPU inference",
     "defaultModel": "openai/gpt-oss-120b",
     "models": [
       "openai/gpt-oss-120b",
       "llama-3.3-70b-versatile",
       "llama-3.1-8b-instant"
     ],
+    "modelLabels": {
+      "openai/gpt-oss-120b": "GPT-OSS 120B (Groq)",
+      "llama-3.3-70b-versatile": "Llama 3.3 70B Versatile",
+      "llama-3.1-8b-instant": "Llama 3.1 8B Instant"
+    },
     "baseURL": "https://api.groq.com/openai/v1",
     "maxContextTokens": 32768,
     "capabilities": {
@@ -53,10 +73,15 @@
     }
   },
   "openrouter": {
+    "label": "OpenRouter",
+    "subtitle": "Open-weights model gateway",
     "defaultModel": "meta-llama/llama-3.3-70b-instruct:free",
     "models": [
       "meta-llama/llama-3.3-70b-instruct:free"
     ],
+    "modelLabels": {
+      "meta-llama/llama-3.3-70b-instruct:free": "Llama 3.3 70B Instruct (Free)"
+    },
     "endpoint": "https://openrouter.ai/api/v1/chat/completions",
     "timeoutMs": 6000,
     "maxContextTokens": 32768,

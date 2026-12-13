@@ -21,6 +21,11 @@ import {
   reconcilePersistedMessages,
   markMessageStopped
 } from './utils/streamChat'
+import {
+  fetchModelsCatalog,
+  pickValidSelection,
+  buildGenerationModelPayload
+} from './utils/modelsApi'
 import './App.css'
 
 const generateId = () => {
@@ -911,6 +916,34 @@ function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
   const [selectedModel, setSelectedModel] = useState('auto');
+  const [modelsCatalog, setModelsCatalog] = useState(null);
+  const [modelsLoading, setModelsLoading] = useState(true);
+  const [modelsError, setModelsError] = useState(null);
+
+  const loadModelsCatalog = async (signal = null) => {
+    setModelsLoading(true);
+    setModelsError(null);
+    try {
+      const catalog = await fetchModelsCatalog({ signal });
+      setModelsCatalog(catalog);
+      setSelectedModel((prev) => {
+        const nextValid = pickValidSelection(catalog, prev);
+        return nextValid || prev;
+      });
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setModelsError(err?.message || 'Unable to load models.');
+      }
+    } finally {
+      setModelsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadModelsCatalog(controller.signal);
+    return () => controller.abort();
+  }, []);
   const [themeChoice, setThemeChoice] = useState(() => {
     return localStorage.getItem('chatbot_theme') || 'system';
   });
@@ -1495,11 +1528,12 @@ function App() {
     const generateHeaders = {};
     if (token) generateHeaders['Authorization'] = `Bearer ${token}`;
 
+    const modelPayload = buildGenerationModelPayload(modelsCatalog, selectedModel);
     const requestBody = {
       prompt: inputText,
       history: historyContext,
       attachments,
-      model: selectedModel,
+      ...modelPayload,
       targetLanguage: selectedLanguage,
       idempotencyKey: generateId(),
       ...(token && activeConvId ? { conversationId: activeConvId } : {})
@@ -1846,6 +1880,10 @@ function App() {
             onLogoutAllAccounts={handleLogoutAllAccounts}
             selectedModel={selectedModel}
             onSelectModel={setSelectedModel}
+            modelsCatalog={modelsCatalog}
+            modelsLoading={modelsLoading}
+            modelsError={modelsError}
+            onRetryModels={() => loadModelsCatalog()}
             themeChoice={themeChoice}
             onSelectTheme={setThemeChoice}
             onOpenAuth={handleOpenAuth}

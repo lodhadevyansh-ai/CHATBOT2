@@ -104,7 +104,7 @@ export function createGeminiProvider({
       return Boolean(apiKey);
     },
 
-    async generate({ system = '', messages = [], images = [], tools = null, stream = false, signal = null, onToken = null } = {}) {
+    async generate({ model = null, system = '', messages = [], images = [], tools = null, stream = false, signal = null, onToken = null } = {}) {
       assertSupportedRequest('gemini', capabilities, { stream, tools });
 
       if (!apiKey) {
@@ -134,10 +134,15 @@ export function createGeminiProvider({
       let authFailed = false;
       let emittedAnyChunk = false;
 
+      const targetModels =
+        typeof model === 'string' && models.includes(model)
+          ? [model]
+          : models;
+
       // 1. Primary SDK path across configured Gemini models (stops immediately on 401/403, abort, or partial emission)
       try {
         const ai = createClient(apiKey);
-        for (const modelName of models) {
+        for (const modelName of targetModels) {
           if (signal?.aborted) {
             throw createProviderError('gemini', 'Request aborted.', { code: 'ABORTED', callerAborted: true });
           }
