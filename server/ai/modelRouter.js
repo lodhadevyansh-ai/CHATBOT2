@@ -205,25 +205,56 @@ export function createModelRouter({
     }
   }
 
-  function resolveTarget(requestedModel) {
+  function resolveTarget(requestedModel, requestedProvider = null) {
+    const normalizedProvider =
+      typeof requestedProvider === 'string' && requestedProvider.trim()
+        ? (PROVIDER_ALIASES[requestedProvider.trim().toLowerCase()] || requestedProvider.trim().toLowerCase())
+        : null;
+
+    if (normalizedProvider && normalizedProvider !== 'auto' && !Object.prototype.hasOwnProperty.call(modelConfig || {}, normalizedProvider)) {
+      throw createAIError('router', `Requested provider "${requestedProvider}" is not supported.`, {
+        status: 400,
+        code: 'INVALID_MODEL'
+      });
+    }
+
     if (requestedModel === null || requestedModel === undefined) {
+      if (normalizedProvider && normalizedProvider !== 'auto') {
+        return { mode: 'explicit', providerId: normalizedProvider, explicitModel: null };
+      }
       return { mode: 'auto', providerId: null, explicitModel: null };
     }
     const raw = String(requestedModel).trim();
     const normalized = raw.toLowerCase();
     if (!normalized || normalized === 'auto') {
+      if (normalizedProvider && normalizedProvider !== 'auto') {
+        return { mode: 'explicit', providerId: normalizedProvider, explicitModel: null };
+      }
       return { mode: 'auto', providerId: null, explicitModel: null };
     }
 
     const aliased = PROVIDER_ALIASES[normalized] || normalized;
     if (Object.prototype.hasOwnProperty.call(modelConfig || {}, aliased)) {
+      if (normalizedProvider && normalizedProvider !== 'auto' && normalizedProvider !== aliased) {
+        throw createAIError('router', `Requested model "${raw}" does not belong to provider "${requestedProvider}".`, {
+          status: 400,
+          code: 'PROVIDER_MODEL_MISMATCH'
+        });
+      }
       return { mode: 'explicit', providerId: aliased, explicitModel: null };
     }
 
     if (modelToProvider.has(normalized)) {
+      const owningProvider = modelToProvider.get(normalized);
+      if (normalizedProvider && normalizedProvider !== 'auto' && normalizedProvider !== owningProvider) {
+        throw createAIError('router', `Requested model "${raw}" does not belong to provider "${requestedProvider}".`, {
+          status: 400,
+          code: 'PROVIDER_MODEL_MISMATCH'
+        });
+      }
       return {
         mode: 'explicit',
-        providerId: modelToProvider.get(normalized),
+        providerId: owningProvider,
         explicitModel: raw
       };
     }
@@ -279,12 +310,13 @@ export function createModelRouter({
 
   function selectCandidates({
     requestedModel = 'auto',
+    requestedProvider = null,
     hasImages = false,
     requiresSearch = false,
     requiresLongContext = false,
     estimatedTokens = 0
   } = {}) {
-    const target = resolveTarget(requestedModel);
+    const target = resolveTarget(requestedModel, requestedProvider);
     const reqCaps = { hasImages, requiresSearch, requiresLongContext, estimatedTokens };
 
     if (target.mode === 'explicit') {
@@ -370,6 +402,7 @@ export function createModelRouter({
 
     async routeAndGenerate({
       requestedModel = 'auto',
+      requestedProvider = null,
       system = '',
       messages = [],
       images = [],
@@ -391,6 +424,7 @@ export function createModelRouter({
       const hasImages = Array.isArray(images) && images.length > 0;
       const plan = selectCandidates({
         requestedModel,
+        requestedProvider,
         hasImages,
         requiresSearch,
         requiresLongContext,
@@ -432,6 +466,7 @@ export function createModelRouter({
 
           try {
             const result = await registry.generate(providerId, {
+              model: candidate.explicitModel || null,
               system,
               messages,
               images,

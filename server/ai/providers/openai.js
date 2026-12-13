@@ -73,7 +73,7 @@ export function createOpenAIProvider({
       return Boolean(apiKey);
     },
 
-    async generate({ system = '', messages = [], images = [], tools = null, stream = false, signal = null, onToken = null } = {}) {
+    async generate({ model = null, system = '', messages = [], images = [], tools = null, stream = false, signal = null, onToken = null } = {}) {
       assertSupportedRequest('openai', capabilities, { stream, tools });
 
       if (!apiKey) {
@@ -84,6 +84,7 @@ export function createOpenAIProvider({
         throw createProviderError('openai', 'Request was aborted before execution.', { code: 'ABORTED', callerAborted: true });
       }
 
+      const targetModel = typeof model === 'string' && model.trim() ? model.trim() : defaultModel;
       const formattedMessages = buildOpenAIMessages({ system, messages, images });
       let emittedAnyChunk = false;
 
@@ -92,10 +93,10 @@ export function createOpenAIProvider({
         const requestOptions = signal ? { signal } : undefined;
 
         if (stream) {
-          console.log(`[AI] Requesting streaming response from OpenAI (model: ${defaultModel})...`);
+          console.log(`[AI] Requesting streaming response from OpenAI (model: ${targetModel})...`);
           const streamResponse = await client.chat.completions.create(
             {
-              model: defaultModel,
+              model: targetModel,
               messages: formattedMessages,
               temperature: 0.7,
               stream: true,
@@ -105,7 +106,7 @@ export function createOpenAIProvider({
           );
 
           let fullText = '';
-          let resolvedModel = defaultModel;
+          let resolvedModel = targetModel;
           let finalUsage = null;
 
           for await (const chunk of streamResponse) {
@@ -151,10 +152,10 @@ export function createOpenAIProvider({
           });
         }
 
-        console.log(`[AI] Requesting response from OpenAI (model: ${defaultModel})...`);
+        console.log(`[AI] Requesting response from OpenAI (model: ${targetModel})...`);
         const response = await client.chat.completions.create(
           {
-            model: defaultModel,
+            model: targetModel,
             messages: formattedMessages,
             temperature: 0.7
           },
@@ -168,7 +169,7 @@ export function createOpenAIProvider({
             text: content,
             usage: parseOpenAIUsage(response.usage),
             provider: 'openai',
-            model: response.model || defaultModel
+            model: response.model || targetModel
           };
         }
 

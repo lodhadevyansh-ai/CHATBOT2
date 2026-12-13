@@ -1,5 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { SUPPORTED_LANGUAGES } from './MultiLanguageModal';
+import {
+  getAvailableProviders,
+  resolveSelectedModelMeta
+} from '../utils/modelsApi';
 import './Header.css';
 import {
   ClearIcon,
@@ -25,12 +29,13 @@ import {
   LogOutIcon
 } from './Icons';
 
-const MODEL_OPTIONS = [
-  { id: 'auto', label: 'Smart Auto AI', icon: ZapIcon, subtitle: 'Automatic model selection' },
-  { id: 'gemini', label: 'Gemini 3.6 Flash', icon: SparklesIcon, subtitle: 'Fast & intelligent' },
-  { id: 'openai', label: 'ChatGPT (GPT-4o)', icon: BrainIcon, subtitle: 'Advanced reasoning' },
-  { id: 'copilot', label: 'Copilot / OpenRouter', icon: CodeIcon, subtitle: 'Code & developer models' },
-];
+const PROVIDER_ICONS = {
+  auto: ZapIcon,
+  gemini: SparklesIcon,
+  openai: BrainIcon,
+  groq: ZapIcon,
+  openrouter: CodeIcon
+};
 
 const THEME_OPTIONS = [
   { id: 'system', label: 'System', icon: MonitorIcon },
@@ -47,6 +52,10 @@ export function Header({
   onLogoutAllAccounts,
   selectedModel,
   onSelectModel,
+  modelsCatalog = null,
+  modelsLoading = false,
+  modelsError = null,
+  onRetryModels,
   themeChoice,
   onSelectTheme,
   onOpenAuth,
@@ -74,6 +83,7 @@ export function Header({
   const [isLogoutFlyoutOpen, setIsLogoutFlyoutOpen] = useState(false);
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
   const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
+  const [selectedProviderFilter, setSelectedProviderFilter] = useState('all');
   const moreMenuRef = useRef(null);
   const accountMenuRef = useRef(null);
   const themeMenuRef = useRef(null);
@@ -112,8 +122,23 @@ export function Header({
     ? savedAccounts
     : (user ? [{ user }] : []);
 
-  const currentModelObj = MODEL_OPTIONS.find((m) => m.id === (selectedModel || 'auto')) || MODEL_OPTIONS[0];
-  const CurrentModelIcon = currentModelObj.icon;
+  const providers = Array.isArray(modelsCatalog?.providers) ? modelsCatalog.providers : [];
+  const availableProviders = getAvailableProviders(modelsCatalog);
+  const currentModelMeta = resolveSelectedModelMeta(modelsCatalog, selectedModel || 'auto');
+  const CurrentModelIcon = PROVIDER_ICONS[currentModelMeta.providerId] || ZapIcon;
+
+  const visibleProviders =
+    selectedProviderFilter === 'all'
+      ? providers
+      : providers.filter((p) => p.id === selectedProviderFilter);
+
+  const buttonLabel = modelsLoading
+    ? 'Loading models...'
+    : modelsError
+      ? 'Models unavailable'
+      : availableProviders.length === 0 && modelsCatalog
+        ? 'No models available'
+        : currentModelMeta.label;
 
   return (
     <header className="app-header">
@@ -134,34 +159,121 @@ export function Header({
             title="Select AI Model Provider"
           >
             <CurrentModelIcon size={14} />
-            <span className="dropdown-btn-label">{currentModelObj.label}</span>
+            <span className="dropdown-btn-label">{buttonLabel}</span>
             <ChevronDownIcon size={11} className={`dropdown-arrow ${isModelMenuOpen ? 'open' : ''}`} />
           </button>
 
           {isModelMenuOpen && (
             <div className="custom-dropdown-menu model-dropdown-menu">
-              {MODEL_OPTIONS.map((opt) => {
-                const IconComponent = opt.icon;
-                const isSelected = (selectedModel || 'auto') === opt.id;
-                return (
+              {modelsLoading && (
+                <div className="model-picker-status">Loading available models...</div>
+              )}
+
+              {!modelsLoading && modelsError && (
+                <div className="model-picker-status model-picker-error">
+                  <span>Unable to load models right now.</span>
+                  {onRetryModels && (
+                    <button
+                      type="button"
+                      className="model-picker-retry-btn"
+                      onClick={onRetryModels}
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {!modelsLoading && !modelsError && availableProviders.length === 0 && (
+                <div className="model-picker-status">
+                  No AI models are currently available. Check server provider configuration.
+                </div>
+              )}
+
+              {!modelsLoading && !modelsError && availableProviders.length > 0 && (
+                <>
                   <button
-                    key={opt.id}
                     type="button"
-                    className={`custom-dropdown-item ${isSelected ? 'active' : ''}`}
+                    className={`custom-dropdown-item ${(selectedModel || 'auto') === 'auto' ? 'active' : ''}`}
                     onClick={() => {
-                      if (onSelectModel) onSelectModel(opt.id);
+                      if (onSelectModel) onSelectModel('auto');
                       setIsModelMenuOpen(false);
                     }}
                   >
-                    <IconComponent size={14} />
+                    <ZapIcon size={14} />
                     <div className="dropdown-item-meta">
-                      <span className="dropdown-item-title">{opt.label}</span>
-                      <span className="dropdown-item-sub">{opt.subtitle}</span>
+                      <span className="dropdown-item-title">{modelsCatalog?.auto?.label || 'Smart Auto AI'}</span>
+                      <span className="dropdown-item-sub">{modelsCatalog?.auto?.subtitle || 'Automatic capability-aware routing'}</span>
                     </div>
-                    {isSelected && <span className="dropdown-check">✓</span>}
+                    {(selectedModel || 'auto') === 'auto' && <span className="dropdown-check">✓</span>}
                   </button>
-                );
-              })}
+
+                  {providers.length > 1 && (
+                    <div className="model-provider-filter-row" role="tablist" aria-label="Filter by provider">
+                      <button
+                        type="button"
+                        className={`provider-filter-pill ${selectedProviderFilter === 'all' ? 'active' : ''}`}
+                        onClick={() => setSelectedProviderFilter('all')}
+                      >
+                        All
+                      </button>
+                      {providers.map((prov) => (
+                        <button
+                          key={prov.id}
+                          type="button"
+                          className={`provider-filter-pill ${selectedProviderFilter === prov.id ? 'active' : ''} ${!prov.available ? 'unavailable' : ''}`}
+                          onClick={() => setSelectedProviderFilter(prov.id)}
+                          title={prov.available ? prov.label : `${prov.label} (Unavailable)`}
+                        >
+                          {prov.label.replace('Google ', '')}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {visibleProviders.map((prov) => {
+                    const ProvIcon = PROVIDER_ICONS[prov.id] || SparklesIcon;
+                    return (
+                      <div key={prov.id} className="model-provider-group">
+                        <div className="model-provider-group-header">
+                          <span>{prov.label}</span>
+                          {!prov.available && <span className="model-unavailable-tag">Unavailable</span>}
+                        </div>
+                        {(prov.models || []).map((mod) => {
+                          const isSelected = selectedModel === mod.id || (selectedModel === prov.id && mod.isDefault);
+                          const capTags = [
+                            mod.capabilities?.vision ? 'Vision' : null,
+                            mod.capabilities?.search ? 'Search' : null,
+                            mod.capabilities?.streaming ? 'Stream' : null
+                          ].filter(Boolean);
+                          return (
+                            <button
+                              key={mod.id}
+                              type="button"
+                              disabled={!prov.available}
+                              className={`custom-dropdown-item ${isSelected ? 'active' : ''} ${!prov.available ? 'disabled' : ''}`}
+                              onClick={() => {
+                                if (!prov.available) return;
+                                if (onSelectModel) onSelectModel(mod.id);
+                                setIsModelMenuOpen(false);
+                              }}
+                            >
+                              <ProvIcon size={14} />
+                              <div className="dropdown-item-meta">
+                                <span className="dropdown-item-title">{mod.label}</span>
+                                <span className="dropdown-item-sub">
+                                  {capTags.length > 0 ? capTags.join(' · ') : prov.subtitle}
+                                </span>
+                              </div>
+                              {isSelected && <span className="dropdown-check">✓</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
             </div>
           )}
         </div>

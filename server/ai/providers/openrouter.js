@@ -58,7 +58,7 @@ export function createOpenRouterProvider({
       return Boolean(apiKey);
     },
 
-    async generate({ system = '', messages = [], tools = null, stream = false, signal = null } = {}) {
+    async generate({ model = null, system = '', messages = [], tools = null, stream = false, signal = null } = {}) {
       assertSupportedRequest('openrouter', capabilities, { stream, tools });
 
       if (!apiKey) {
@@ -69,6 +69,7 @@ export function createOpenRouterProvider({
         throw createProviderError('openrouter', 'Request was aborted before execution.', { code: 'ABORTED' });
       }
 
+      const targetModel = typeof model === 'string' && model.trim() ? model.trim() : defaultModel;
       const formattedMessages = buildOpenRouterMessages({ system, messages });
 
       try {
@@ -80,7 +81,7 @@ export function createOpenRouterProvider({
               Authorization: `Bearer ${apiKey}`,
               'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ model: defaultModel, messages: formattedMessages })
+            body: JSON.stringify({ model: targetModel, messages: formattedMessages })
           },
           timeoutMs,
           signal

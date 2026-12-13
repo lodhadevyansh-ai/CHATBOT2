@@ -59,7 +59,7 @@ export function createGroqProvider({
       return Boolean(apiKey);
     },
 
-    async generate({ system = '', messages = [], tools = null, stream = false, signal = null, onToken = null } = {}) {
+    async generate({ model = null, system = '', messages = [], tools = null, stream = false, signal = null, onToken = null } = {}) {
       assertSupportedRequest('groq', capabilities, { stream, tools });
 
       if (!apiKey) {
@@ -72,10 +72,14 @@ export function createGroqProvider({
 
       const formattedMessages = buildGroqMessages({ system, messages });
       const groqClient = createClient(apiKey, baseURL);
+      const targetModels =
+        typeof model === 'string' && models.includes(model)
+          ? [model]
+          : models;
 
       let lastError = null;
 
-      for (const modelName of models) {
+      for (const modelName of targetModels) {
         if (signal?.aborted) {
           throw createProviderError('groq', 'Request aborted.', { code: 'ABORTED', callerAborted: true });
         }

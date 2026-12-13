@@ -13,6 +13,7 @@ import { getOfflineCodeAnalysis } from './offlineCodeAnalysis.js';
  */
 async function routeWithContext({
   requestedModel = 'auto',
+  requestedProvider = null,
   prompt = '',
   history = [],
   documents = [],
@@ -39,6 +40,7 @@ async function routeWithContext({
 
   return modelRouter.routeAndGenerate({
     requestedModel,
+    requestedProvider,
     system: ctx.system,
     messages: ctx.messages,
     images,
@@ -292,7 +294,7 @@ export function generateAIResponse(
   targetLanguage = 'en',
   options = {}
 ) {
-  const { stream = false, onToken = null, signal = null } = options || {};
+  const { stream = false, onToken = null, signal = null, requestedProvider = null } = options || {};
   let streamedAnyChunk = false;
   const wrappedOnToken = typeof onToken === 'function'
     ? (delta) => {
@@ -495,6 +497,7 @@ export function generateAIResponse(
       try {
         const genRes = await routeWithContext({
           requestedModel: modelProvider || 'auto',
+          requestedProvider,
           prompt,
           history,
           documents,
@@ -530,7 +533,7 @@ export function generateAIResponse(
     if (!aiResult) {
       const newlySavedMemories = await memoryExtractionPromise;
 
-      if (routingError && (routingError.code === 'INVALID_MODEL' || routingError.code === 'CAPABILITY_NOT_SUPPORTED')) {
+      if (routingError && (routingError.code === 'INVALID_MODEL' || routingError.code === 'PROVIDER_MODEL_MISMATCH' || routingError.code === 'CAPABILITY_NOT_SUPPORTED')) {
         const noticeText = `⚠️ **AI Service Notice**: ${routingError.message}`;
         if (stream && wrappedOnToken) wrappedOnToken(noticeText);
         return {
@@ -609,12 +612,13 @@ export function generateAIResponseStream(
   modelProvider = 'auto',
   userId = 'default_user',
   targetLanguage = 'en',
-  { onToken = null, signal = null } = {}
+  { onToken = null, signal = null, requestedProvider = null } = {}
 ) {
   return generateAIResponse(prompt, history, attachments, modelProvider, userId, targetLanguage, {
     stream: true,
     onToken,
-    signal
+    signal,
+    requestedProvider
   });
 }
 
