@@ -11,7 +11,11 @@ import { aiLimiter, guestGenerateLimiter } from '../middleware/rateLimit.js';
 import { validateBody, validateQuery } from '../middleware/validate.js';
 import { generateAIResponse, generateAIResponseStream, processCodeAssistantTaskDetailed } from '../services/aiService.js';
 import { generateAIImage } from '../services/imageService.js';
-import { translateText } from '../services/translationService.js';
+import {
+  translationService,
+  isValidLanguageCode,
+  normalizeLanguageCode
+} from '../services/translationService.js';
 import { getUserMemories, saveMemory, deleteMemory, clearUserMemories } from '../services/memoryService.js';
 import { analyticsService } from '../services/analyticsService.js';
 import {
@@ -103,7 +107,7 @@ function decodeAttachmentBuffer(rawData) {
   return Buffer.alloc(0);
 }
 
-// POST /api/chat/translate - On-The-Fly Translation Endpoint (authenticated + rate-limited)
+// POST /api/chat/translate - On-Demand Message Translation Endpoint (authenticated + rate-limited + bounded concurrency)
 router.post(
   '/translate',
   requireAuth,
@@ -116,17 +120,56 @@ router.post(
       maxLength: 20000,
       requiredMessage: 'Text content is required for translation.'
     },
-    targetLanguage: { type: 'string', maxLength: 32 }
+    targetLanguage: { type: 'string', maxLength: 32 },
+    sourceLanguage: { type: 'string', maxLength: 32 }
   }),
   async (req, res) => {
+    const abortController = new AbortController();
+    const handleDisconnect = () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    res.on('close', handleDisconnect);
+    req.on('aborted', handleDisconnect);
+
     try {
-      const { text, targetLanguage } = req.body;
-      const translated = await translateText(text, targetLanguage || 'en');
+      const { text, targetLanguage, sourceLanguage } = req.body;
+      const effectiveTarget = targetLanguage || 'en';
+      const result = await translationService.translateDetailed(text, effectiveTarget, {
+        sourceLanguage: sourceLanguage || 'auto',
+        userId: req.user.id,
+        signal: abortController.signal
+      });
+
       analyticsService.trackFeature('translation', 'auto', req.user.id);
-      res.json({ translatedText: translated, targetLanguage: targetLanguage || 'en' });
+      res.json({
+        translatedText: result.translatedText,
+        originalText: text,
+        sourceLanguage: result.sourceLanguage,
+        targetLanguage: result.targetLanguage,
+        cached: result.cached,
+        unchanged: result.unchanged,
+        provider: result.provider
+      });
     } catch (err) {
-      console.error('Error in translation endpoint:', err.message);
-      res.status(500).json({ error: 'Failed to complete translation.' });
+      if (abortController.signal.aborted || err?.code === 'TRANSLATION_ABORTED') {
+        if (!res.writableEnded) res.end();
+        return;
+      }
+      const status = err?.status && err.status >= 400 && err.status < 600 ? err.status : 500;
+      const safeMessage =
+        err?.name === 'TranslationError'
+          ? err.message
+          : 'Failed to complete translation.';
+      console.error('Error in translation endpoint:', err?.code || 'TRANSLATION_ERROR');
+      res.status(status).json({
+        error: safeMessage,
+        code: err?.code || 'TRANSLATION_ERROR'
+      });
+    } finally {
+      res.off('close', handleDisconnect);
+      req.off('aborted', handleDisconnect);
     }
   }
 );
@@ -290,7 +333,11 @@ router.post(
       const persistenceUserId = req.isGuest ? null : req.user.id;
       const analyticsUserId = req.isGuest ? req.guestId : req.user.id;
       const userRoom = !req.isGuest && req.user?.id ? getUserRoom(req.user.id) : null;
-      const chosenLang = targetLanguage || language || 'en';
+      const rawLang = targetLanguage || language || 'en';
+      if (!isValidLanguageCode(rawLang, { allowAuto: true })) {
+        return res.status(400).json({ error: `Unsupported language "${rawLang}".` });
+      }
+      const chosenLang = normalizeLanguageCode(rawLang, { allowAuto: true }) || 'en';
 
       if (io && userRoom) {
         io.to(userRoom).emit('bot_typing_start', { model: model || 'auto' });
@@ -456,7 +503,11 @@ router.post(
     const persistenceUserId = req.isGuest ? null : req.user.id;
     const analyticsUserId = req.isGuest ? req.guestId : req.user.id;
     const userRoom = !req.isGuest && req.user?.id ? getUserRoom(req.user.id) : null;
-    const chosenLang = targetLanguage || language || 'en';
+    const rawLang = targetLanguage || language || 'en';
+    if (!isValidLanguageCode(rawLang, { allowAuto: true })) {
+      return res.status(400).json({ error: `Unsupported language "${rawLang}".` });
+    }
+    const chosenLang = normalizeLanguageCode(rawLang, { allowAuto: true }) || 'en';
     const detectedCmd = (prompt && prompt.trim().startsWith('/')) ? prompt.trim().split(' ')[0] : null;
 
     // Set SSE response headers
