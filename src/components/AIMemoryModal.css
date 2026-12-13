@@ -331,3 +331,62 @@
 .btn-done-modal:hover {
   background: rgba(255, 255, 255, 0.18);
 }
+
+/* Phase 3.3: Inline memory edit & pagination controls */
+.memory-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-edit-memory-item {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.memory-inline-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.memory-inline-edit-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.memory-edit-error {
+  font-size: 0.78rem;
+  color: #ef4444;
+}
+
+.memory-pagination-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.82rem;
+}
+
+.btn-memory-page {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.btn-memory-page:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

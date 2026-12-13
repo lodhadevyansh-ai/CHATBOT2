@@ -1055,8 +1055,17 @@ function App() {
   const [isRealTimeModalOpen, setIsRealTimeModalOpen] = useState(false);
   const [pingLatency, setPingLatency] = useState(0);
 
-  // AI Memory State (Phase 10 & Phase 3.2 Pending Confirmation)
+  // AI Memory State (Phase 10, Phase 3.2 Pending Confirmation & Phase 3.3 Pagination)
   const [memories, setMemories] = useState([]);
+  const [memoryPagination, setMemoryPagination] = useState({
+    page: 1,
+    limit: 10,
+    total: 0,
+    totalPages: 0,
+    hasNextPage: false,
+    hasPrevPage: false
+  });
+  const [isLoadingMemories, setIsLoadingMemories] = useState(false);
   const [pendingMemories, setPendingMemories] = useState([]);
   const [confirmingMemoryId, setConfirmingMemoryId] = useState(null);
   const [pendingMemoryError, setPendingMemoryError] = useState(null);
@@ -1157,18 +1166,25 @@ function App() {
     }
   };
 
-  const fetchMemories = async () => {
+  const fetchMemories = async (pageOverride = null, limitOverride = null) => {
     if (!token) {
       setMemories([]);
       setPendingMemories([]);
+      setMemoryPagination({ page: 1, limit: 10, total: 0, totalPages: 0, hasNextPage: false, hasPrevPage: false });
       return;
     }
+    const targetPage = pageOverride ?? memoryPagination.page ?? 1;
+    const targetLimit = limitOverride ?? memoryPagination.limit ?? 10;
+    setIsLoadingMemories(true);
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      const res = await fetch('/api/chat/memory', { headers });
+      const res = await fetch(`/api/chat/memory?page=${encodeURIComponent(targetPage)}&limit=${encodeURIComponent(targetLimit)}`, { headers });
       if (res.ok) {
         const data = await res.json();
         setMemories(data.memories || []);
+        if (data.pagination) {
+          setMemoryPagination(data.pagination);
+        }
         if (Array.isArray(data.pendingMemories)) {
           setPendingMemories(data.pendingMemories);
         }
@@ -1176,6 +1192,31 @@ function App() {
       }
     } catch (err) {
       console.warn('Failed to fetch memories:', err);
+    } finally {
+      setIsLoadingMemories(false);
+    }
+  };
+
+  const handleEditMemory = async (memoryId, updates) => {
+    if (!token || !memoryId) return { ok: false, error: 'Authentication required.' };
+    try {
+      const res = await fetch(`/api/chat/memory/${encodeURIComponent(memoryId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify(updates)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.memory) {
+        // Update edited memory in-place without resetting current pagination page
+        setMemories((prev) => prev.map((m) => (m.id === memoryId ? data.memory : m)));
+        return { ok: true, memory: data.memory };
+      }
+      return { ok: false, error: data?.error || 'Failed to update memory.' };
+    } catch {
+      return { ok: false, error: 'Network error while updating memory.' };
     }
   };
 
@@ -2032,7 +2073,7 @@ function App() {
             socketConnected={socketConnected}
             onOpenRealTimeModal={() => setIsRealTimeModalOpen(true)}
             onOpenMemoryModal={() => setIsMemoryModalOpen(true)}
-            memoryCount={memories.length}
+            memoryCount={memoryPagination.total || memories.length}
             onOpenPromptLibrary={() => setIsPromptModalOpen(true)}
             onOpenCodeAssistant={() => setIsCodeModalOpen(true)}
             onClearCurrentChat={handleClearCurrentChat}
@@ -2199,10 +2240,14 @@ function App() {
         onClose={() => setIsMemoryModalOpen(false)}
         memories={memories}
         pendingMemories={pendingMemories}
+        pagination={memoryPagination}
+        isLoadingMemories={isLoadingMemories}
         mongoStatus={mongoStatus}
         onAddMemory={handleAddMemory}
+        onEditMemory={handleEditMemory}
         onDeleteMemory={handleDeleteMemory}
         onClearAllMemories={handleClearAllMemories}
+        onPageChange={(nextPage) => fetchMemories(nextPage, memoryPagination.limit)}
         onConfirmPendingMemory={handleConfirmPendingMemory}
         onRejectPendingMemory={handleRejectPendingMemory}
         confirmingMemoryId={confirmingMemoryId}

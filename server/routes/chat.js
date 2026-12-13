@@ -18,7 +18,10 @@ import {
 } from '../services/translationService.js';
 import {
   getUserMemories,
+  getUserMemoriesPaginated,
+  MEMORY_PAGINATION_DEFAULTS,
   saveMemory,
+  updateMemory,
   deleteMemory,
   clearUserMemories,
   getPendingMemories,
@@ -766,12 +769,43 @@ router.post(
 
 // --- AI Memory CRUD Endpoints (strictly authenticated; identity derived from JWT only) ---
 
+const ALLOWED_MEMORY_EDIT_FIELDS = new Set(['value', 'category']);
+const ALLOWED_MEMORY_CATEGORIES = ['identity', 'preference', 'location', 'fact', 'custom', 'project'];
+
+function parsePositiveIntParam(raw, fallback, fieldName) {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: fallback };
+  }
+  const str = String(raw).trim();
+  if (!/^\d+$/.test(str)) {
+    return { ok: false, error: `${fieldName} must be a positive integer.` };
+  }
+  const num = Number.parseInt(str, 10);
+  if (!Number.isSafeInteger(num) || num < 1) {
+    return { ok: false, error: `${fieldName} must be at least 1.` };
+  }
+  return { ok: true, value: num };
+}
+
 router.get('/memory', requireAuth, async (req, res) => {
   try {
-    const memories = await getUserMemories(req.user.id);
+    const pageParsed = parsePositiveIntParam(req.query.page, MEMORY_PAGINATION_DEFAULTS.defaultPage, 'page');
+    if (!pageParsed.ok) {
+      return res.status(400).json({ error: pageParsed.error });
+    }
+    const limitParsed = parsePositiveIntParam(req.query.limit, MEMORY_PAGINATION_DEFAULTS.defaultLimit, 'limit');
+    if (!limitParsed.ok) {
+      return res.status(400).json({ error: limitParsed.error });
+    }
+
+    const cappedLimit = Math.min(limitParsed.value, MEMORY_PAGINATION_DEFAULTS.maxLimit);
+    const { memories, pagination } = await getUserMemoriesPaginated(req.user.id, {
+      page: pageParsed.value,
+      limit: cappedLimit
+    });
     const pendingMemories = getPendingMemories(req.user.id);
     const mongoStatus = getMongoStatus();
-    res.json({ memories, pendingMemories, mongoStatus });
+    res.json({ memories, pendingMemories, pagination, mongoStatus });
   } catch (err) {
     console.error('Error fetching AI memories:', err.message);
     res.status(500).json({ error: 'Failed to fetch AI memories.' });
@@ -831,12 +865,69 @@ router.post(
   async (req, res) => {
     try {
       const { key, value, category, rawText } = req.body;
-      const memory = await saveMemory(req.user.id, key, value, rawText || '', category || 'fact');
+      const memory = await saveMemory(req.user.id, key, value, rawText || '', category || 'fact', {
+        source: 'manual',
+        confidence: 1
+      });
       const mongoStatus = getMongoStatus();
       res.status(201).json({ memory, mongoStatus });
     } catch (err) {
       console.error('Error saving AI memory:', err.message);
       res.status(500).json({ error: 'Failed to save AI memory.' });
+    }
+  }
+);
+
+// PATCH /api/chat/memory/:id - Update an authenticated user's own memory (Phase 3.3)
+router.patch(
+  '/memory/:id',
+  requireAuth,
+  validateBody({
+    value: {
+      type: 'string',
+      trim: true,
+      minLength: 1,
+      maxLength: 500,
+      minLengthMessage: 'Memory value cannot be empty.'
+    },
+    category: {
+      type: 'string',
+      enum: ALLOWED_MEMORY_CATEGORIES
+    }
+  }),
+  async (req, res) => {
+    try {
+      const memoryId = req.params.id;
+      if (!mongoose.Types.ObjectId.isValid(memoryId)) {
+        return res.status(400).json({ error: 'Invalid memory ID.' });
+      }
+
+      const bodyKeys = Object.keys(req.body || {});
+      const disallowedKeys = bodyKeys.filter((k) => !ALLOWED_MEMORY_EDIT_FIELDS.has(k));
+      if (disallowedKeys.length > 0) {
+        return res.status(400).json({
+          error: `Unsupported or protected field(s): ${disallowedKeys.join(', ')}.`
+        });
+      }
+
+      if (bodyKeys.length === 0) {
+        return res.status(400).json({ error: 'At least one editable field (value or category) is required.' });
+      }
+
+      const updated = await updateMemory(req.user.id, memoryId, {
+        value: req.body.value,
+        category: req.body.category
+      });
+
+      if (!updated) {
+        return res.status(404).json({ error: 'Memory item not found.' });
+      }
+
+      const mongoStatus = getMongoStatus();
+      res.json({ memory: updated, mongoStatus });
+    } catch (err) {
+      console.error('Error updating AI memory:', err.message);
+      res.status(500).json({ error: 'Failed to update AI memory.' });
     }
   }
 );
