@@ -5,6 +5,30 @@ import { config } from '../config/index.js';
 import { jsonReadFallback } from '../db/jsonFallback.js';
 import { extractStructuredMemories } from '../ai/memoryExtractor.js';
 
+export const MEMORY_PAGINATION_DEFAULTS = Object.freeze({
+  defaultPage: 1,
+  defaultLimit: 20,
+  maxLimit: 50
+});
+
+function formatMemoryDoc(d, storage = 'MongoDB') {
+  if (!d) return null;
+  return {
+    id: d._id ? d._id.toString() : d.id,
+    userId: d.userId,
+    key: d.key,
+    value: d.value,
+    category: d.category || 'fact',
+    rawText: d.rawText || '',
+    source: d.source || 'extracted',
+    confidence: typeof d.confidence === 'number' && Number.isFinite(d.confidence) ? d.confidence : 1,
+    lastUsedAt: d.lastUsedAt ?? null,
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+    storage
+  };
+}
+
 /**
  * Fetch all memories stored for a user (MongoDB primary; optional read-only JSON fallback if configured)
  */
@@ -13,35 +37,100 @@ export async function getUserMemories(userId) {
 
   if (isMongoConnected()) {
     const docs = await MemoryRepo.listByUser(String(userId));
-    return docs.map(d => ({
-      id: d._id.toString(),
-      userId: d.userId,
-      key: d.key,
-      value: d.value,
-      category: d.category || 'fact',
-      rawText: d.rawText || '',
-      createdAt: d.createdAt,
-      updatedAt: d.updatedAt,
-      source: 'MongoDB'
-    }));
+    return docs.map((d) => formatMemoryDoc(d, 'MongoDB'));
   }
 
   if (config.jsonReadFallback) {
     const localMemories = jsonReadFallback.getMemoriesByUser(String(userId));
-    return localMemories.map(m => ({
-      id: m.id || m._id,
-      userId: m.userId,
-      key: m.key,
-      value: m.value,
-      category: m.category || 'fact',
-      rawText: m.rawText || '',
-      createdAt: m.createdAt,
-      updatedAt: m.updatedAt,
-      source: 'JSON Read-Only Fallback'
-    }));
+    return localMemories.map((m) => formatMemoryDoc(m, 'JSON Read-Only Fallback'));
   }
 
   return [];
+}
+
+/**
+ * Fetch paginated memories for a user at the database level (Phase 3.3).
+ */
+export async function getUserMemoriesPaginated(
+  userId,
+  { page = MEMORY_PAGINATION_DEFAULTS.defaultPage, limit = MEMORY_PAGINATION_DEFAULTS.defaultLimit } = {}
+) {
+  const safePage = Math.max(1, Math.floor(Number(page) || MEMORY_PAGINATION_DEFAULTS.defaultPage));
+  const safeLimit = Math.max(
+    1,
+    Math.min(MEMORY_PAGINATION_DEFAULTS.maxLimit, Math.floor(Number(limit) || MEMORY_PAGINATION_DEFAULTS.defaultLimit))
+  );
+
+  if (!userId) {
+    return {
+      memories: [],
+      pagination: { page: safePage, limit: safeLimit, total: 0, totalPages: 0, hasNextPage: false, hasPrevPage: false }
+    };
+  }
+
+  if (isMongoConnected()) {
+    const result = await MemoryRepo.listPaginatedByUser(String(userId), { page: safePage, limit: safeLimit });
+    return {
+      memories: result.items.map((d) => formatMemoryDoc(d, 'MongoDB')),
+      pagination: {
+        page: result.page,
+        limit: result.limit,
+        total: result.total,
+        totalPages: result.totalPages,
+        hasNextPage: result.hasNextPage,
+        hasPrevPage: result.hasPrevPage
+      }
+    };
+  }
+
+  if (config.jsonReadFallback) {
+    const all = jsonReadFallback.getMemoriesByUser(String(userId));
+    const total = all.length;
+    const totalPages = total === 0 ? 0 : Math.ceil(total / safeLimit);
+    const start = (safePage - 1) * safeLimit;
+    const slice = all.slice(start, start + safeLimit);
+    return {
+      memories: slice.map((m) => formatMemoryDoc(m, 'JSON Read-Only Fallback')),
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages,
+        hasNextPage: safePage < totalPages,
+        hasPrevPage: safePage > 1 && total > 0
+      }
+    };
+  }
+
+  return {
+    memories: [],
+    pagination: { page: safePage, limit: safeLimit, total: 0, totalPages: 0, hasNextPage: false, hasPrevPage: false }
+  };
+}
+
+/**
+ * Update an existing memory's editable fields (value and/or category) for the authenticated owner.
+ * Preserves protected fields (_id, userId, key, createdAt, source, confidence, lastUsedAt).
+ */
+export async function updateMemory(userId, memoryId, { value, category } = {}) {
+  if (!userId || !memoryId) return null;
+  if (!isMongoConnected()) {
+    throw new Error('Database unavailable: cannot update memory.');
+  }
+  const updated = await MemoryRepo.updateByIdForUser(String(userId), memoryId, { value, category });
+  return formatMemoryDoc(updated, 'MongoDB');
+}
+
+/**
+ * Batch-updates lastUsedAt ONLY when memories are actually injected into chat context.
+ */
+export async function markMemoriesUsed(userId, memories = []) {
+  if (!userId || !Array.isArray(memories) || memories.length === 0 || !isMongoConnected()) {
+    return 0;
+  }
+  const ids = memories.map((m) => m?.id || m?._id).filter(Boolean);
+  if (ids.length === 0) return 0;
+  return MemoryRepo.touchLastUsed(String(userId), ids).catch(() => 0);
 }
 
 /**
@@ -73,18 +162,7 @@ export async function saveMemory(
     confidence
   });
 
-  return savedDoc
-    ? {
-        id: savedDoc._id.toString(),
-        userId: savedDoc.userId,
-        key: savedDoc.key,
-        value: savedDoc.value,
-        category: savedDoc.category,
-        rawText: savedDoc.rawText,
-        confidence: savedDoc.confidence ?? 1,
-        source: 'MongoDB'
-      }
-    : null;
+  return formatMemoryDoc(savedDoc, 'MongoDB');
 }
 
 /**
@@ -201,7 +279,7 @@ export async function confirmPendingMemory(userId, candidateId) {
   else pendingStoreByUser.set(uid, list);
 
   return saveMemory(uid, entry.key, entry.value, entry.rawText, entry.category, {
-    source: 'extracted',
+    source: 'user_confirmed',
     confidence: entry.confidence
   });
 }

@@ -1,6 +1,6 @@
 import { executeToolIfMatched } from './toolsService.js';
 import { parseAttachment } from './fileParserService.js';
-import { extractMemoriesWithPipeline, getUserMemories } from './memoryService.js';
+import { extractMemoriesWithPipeline, getUserMemories, markMemoriesUsed } from './memoryService.js';
 import { getLanguageSystemInstruction } from './translationService.js';
 import { modelRouter } from '../ai/modelRouter.js';
 import { buildContext } from '../ai/contextBuilder.js';
@@ -356,6 +356,11 @@ export function generateAIResponse(
         ? Promise.all(attachments.map(att => parseAttachment(att)))
         : Promise.resolve([])
     ]);
+
+    // Update lastUsedAt in a single batched write ONLY when memories are actually used in chat context
+    if (userId && userMemories.length > 0) {
+      markMemoriesUsed(userId, userMemories).catch(() => {});
+    }
 
     if (signal?.aborted) {
       const abortErr = new Error('Request aborted by client.');

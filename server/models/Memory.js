@@ -28,7 +28,7 @@ const memorySchema = new mongoose.Schema(
     },
     source: {
       type: String,
-      enum: ['manual', 'extracted', 'migrated'],
+      enum: ['manual', 'extracted', 'user_confirmed', 'migrated'],
       default: 'extracted'
     },
     confidence: {
@@ -49,6 +49,8 @@ const memorySchema = new mongoose.Schema(
 
 // Compound index to ensure uniqueness of user keys for easy upserts
 memorySchema.index({ userId: 1, key: 1 }, { unique: true });
+// Stable pagination index scoped per user (Phase 3.3)
+memorySchema.index({ userId: 1, updatedAt: -1, _id: -1 });
 
 const Memory = mongoose.models.Memory || mongoose.model('Memory', memorySchema);
 
