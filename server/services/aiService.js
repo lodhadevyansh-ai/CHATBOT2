@@ -1,7 +1,7 @@
 import { executeToolIfMatched } from './toolsService.js';
 import { parseAttachment } from './fileParserService.js';
 import { extractMemoriesFromPrompt, getUserMemories } from './memoryService.js';
-import { getLanguageSystemInstruction, translateText } from './translationService.js';
+import { getLanguageSystemInstruction } from './translationService.js';
 import { modelRouter } from '../ai/modelRouter.js';
 import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWebSearchResults as searchServiceFetchWebResults } from '../ai/searchService.js';
@@ -333,9 +333,6 @@ export function generateAIResponse(
         const userMemories = await getUserMemories(userId).catch(() => []);
 
         let finalToolResponse = toolResult;
-        if (targetLanguage && targetLanguage !== 'en' && targetLanguage !== 'auto') {
-          finalToolResponse = await translateText(toolResult, targetLanguage);
-        }
         if (stream && wrappedOnToken) {
           wrappedOnToken(finalToolResponse);
         }
@@ -582,15 +579,8 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
 
     console.log(`[AI FINAL] response source: ${responseSource}`);
 
-    // Guarantee Multi-Language Translation for non-streamed responses into user's chosen target language
-    if (!streamedAnyChunk && aiResult && targetLanguage && targetLanguage !== 'en' && targetLanguage !== 'auto') {
-      try {
-        aiResult = await translateText(aiResult, targetLanguage);
-      } catch (transErr) {
-        console.warn('[Translation Warning]:', transErr.message);
-      }
-    }
-
+    // Native LLM output language (via contextBuilder system instruction) is the single primary
+    // response-language mechanism (Phase 2.12) — no post-hoc re-translation of LLM answers.
     const newlySavedMemories = await memoryExtractionPromise;
     return {
       response: aiResult,

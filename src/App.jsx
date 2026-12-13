@@ -673,7 +673,15 @@ function FileBadge({ attachment }) {
   );
 }
 
-function ChatMessage({ message, sender, user, attachments, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
+function ChatMessage({ message, sender, user, attachments, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
+  const [translateTarget, setTranslateTarget] = useState(selectedLanguage || 'en');
+
+  useEffect(() => {
+    setTranslateTarget(selectedLanguage || 'en');
+  }, [selectedLanguage]);
+
+  const targetLangObj = SUPPORTED_LANGUAGES.find((l) => l.code === translateTarget) || SUPPORTED_LANGUAGES[0];
+
   return (
     <div className={sender === 'user' ? 'chat-message-user' : 'chat-message-robot'}>
       {sender === 'robot' && (<img src={RobotProfileImage} className="chat-message-profile" alt="Robot Profile" />)}
@@ -691,6 +699,29 @@ function ChatMessage({ message, sender, user, attachments, msgId, isStreaming = 
         )}
         {sender === 'robot' && stopped && (
           <div className="stopped-generation-notice">⏹️ Generation stopped</div>
+        )}
+        {sender === 'robot' && translationEntry && (
+          <div className="translated-message-panel">
+            <div className="translated-message-header">
+              <span>
+                🌐 Translated ({(SUPPORTED_LANGUAGES.find((l) => l.code === translationEntry.targetLanguage)?.name) || translationEntry.targetLanguage})
+              </span>
+              {onDismissTranslation && (
+                <button
+                  type="button"
+                  className="btn-dismiss-translation"
+                  onClick={() => onDismissTranslation(msgId)}
+                >
+                  Show Original Only
+                </button>
+              )}
+            </div>
+            {translationEntry.error ? (
+              <div className="translated-message-error">⚠️ {translationEntry.error}</div>
+            ) : (
+              <FormattedMessage text={translationEntry.text} onOpenLightbox={onOpenLightbox} />
+            )}
+          </div>
         )}
         {sender === 'robot' && message !== '__loading__' && !isStreaming && (
           <div className="message-voice-toolbar">
@@ -719,14 +750,28 @@ function ChatMessage({ message, sender, user, attachments, msgId, isStreaming = 
               </button>
             )}
 
+            <select
+              className="message-translate-select"
+              value={translateTarget}
+              onChange={(e) => setTranslateTarget(e.target.value)}
+              aria-label="Target translation language"
+              disabled={isTranslating}
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.name}
+                </option>
+              ))}
+            </select>
+
             <button
               type="button"
               className={`btn-read-aloud ${isTranslating ? 'speaking' : ''}`}
-              onClick={() => onTranslateMessage && onTranslateMessage(msgId, message, selectedLanguage || 'en')}
-              title="Translate message to English or your selected language"
+              onClick={() => onTranslateMessage && onTranslateMessage(msgId, message, translateTarget)}
+              title={`Translate message to ${targetLangObj.name} without altering original`}
               disabled={isTranslating}
             >
-              {isTranslating ? '⏳ Translating...' : '🌐 Translate to English'}
+              {isTranslating ? '⏳ Translating...' : `🌐 Translate (${targetLangObj.code.toUpperCase()})`}
             </button>
 
             {canRegenerate && onRegenerate && (
@@ -793,7 +838,7 @@ function TypingIndicator({ isBotTyping, typingUsers }) {
   );
 }
 
-function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, speakingMsgId, isBotTyping, typingUsers, onSelectPrompt, onOpenPromptLibrary, onOpenCodeAssistant, onOpenLightbox, onTranslateMessage, translatingMsgId, selectedLanguage, onRegenerate, isLoading }) {
+function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, speakingMsgId, isBotTyping, typingUsers, onSelectPrompt, onOpenPromptLibrary, onOpenCodeAssistant, onOpenLightbox, onTranslateMessage, onDismissTranslation, translatedMessagesMap = {}, translatingMsgId, selectedLanguage, onRegenerate, isLoading }) {
   const chatMessagesRef = useRef(null);
   useEffect(() => {
     const containerElem = chatMessagesRef.current;
@@ -895,6 +940,8 @@ function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, s
             isSpeaking={speakingMsgId === chatMessage.id}
             onOpenLightbox={onOpenLightbox}
             onTranslateMessage={onTranslateMessage}
+            onDismissTranslation={onDismissTranslation}
+            translationEntry={translatedMessagesMap[chatMessage.id] || null}
             isTranslating={translatingMsgId === chatMessage.id}
             selectedLanguage={selectedLanguage}
             onRegenerate={onRegenerate}
@@ -1030,7 +1077,7 @@ function App() {
   // Universal Search & Command Palette State (Phase 16)
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [translatingMsgId, setTranslatingMsgId] = useState(null);
-  const [originalMessagesMap, setOriginalMessagesMap] = useState({});
+  const [translatedMessagesMap, setTranslatedMessagesMap] = useState({});
 
   // Keyboard shortcut Ctrl+K / Cmd+K listener
   useEffect(() => {
@@ -1044,24 +1091,27 @@ function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleTranslateMessage = async (msgId, textContent, targetLang = 'en') => {
-    try {
-      // Toggle back if already translated
-      if (originalMessagesMap[msgId]) {
-        const originalText = originalMessagesMap[msgId];
-        setChatMessages(prev =>
-          prev.map(m => m.id === msgId ? { ...m, message: originalText } : m)
-        );
-        setOriginalMessagesMap(prev => {
-          const copy = { ...prev };
-          delete copy[msgId];
-          return copy;
-        });
-        return;
-      }
+  const handleDismissTranslation = (msgId) => {
+    setTranslatedMessagesMap((prev) => {
+      const copy = { ...prev };
+      delete copy[msgId];
+      return copy;
+    });
+  };
 
+  const handleTranslateMessage = async (msgId, textContent, targetLang = 'en') => {
+    // Prevent duplicate requests from repeated clicks on the same message
+    if (translatingMsgId === msgId) return;
+
+    const chosenTarget = targetLang || selectedLanguage || 'en';
+    // Toggle off if already showing translation in the same target language
+    if (translatedMessagesMap[msgId]?.targetLanguage === chosenTarget && !translatedMessagesMap[msgId]?.error) {
+      handleDismissTranslation(msgId);
+      return;
+    }
+
+    try {
       setTranslatingMsgId(msgId);
-      const chosenTarget = targetLang || selectedLanguage || 'en';
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
       const res = await fetch('/api/chat/translate', {
@@ -1069,17 +1119,36 @@ function App() {
         headers,
         body: JSON.stringify({ text: textContent, targetLanguage: chosenTarget })
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.translatedText) {
-          setOriginalMessagesMap(prev => ({ ...prev, [msgId]: textContent }));
-          setChatMessages(prev =>
-            prev.map(m => m.id === msgId ? { ...m, message: data.translatedText } : m)
-          );
-        }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.translatedText) {
+        // Store translation separately — NEVER overwrite original message content
+        setTranslatedMessagesMap((prev) => ({
+          ...prev,
+          [msgId]: {
+            text: data.translatedText,
+            targetLanguage: data.targetLanguage || chosenTarget,
+            error: null
+          }
+        }));
+      } else {
+        setTranslatedMessagesMap((prev) => ({
+          ...prev,
+          [msgId]: {
+            text: '',
+            targetLanguage: chosenTarget,
+            error: data?.error || (res.status === 401 ? 'Please log in to translate messages.' : 'Translation failed. Please try again.')
+          }
+        }));
       }
-    } catch (err) {
-      console.error('Failed to translate message:', err);
+    } catch {
+      setTranslatedMessagesMap((prev) => ({
+        ...prev,
+        [msgId]: {
+          text: '',
+          targetLanguage: chosenTarget,
+          error: 'Network error while translating message.'
+        }
+      }));
     } finally {
       setTranslatingMsgId(null);
     }
@@ -1946,6 +2015,8 @@ function App() {
             onOpenCodeAssistant={() => setIsCodeModalOpen(true)}
             onOpenLightbox={(url, title) => setLightboxData({ url, title })}
             onTranslateMessage={handleTranslateMessage}
+            onDismissTranslation={handleDismissTranslation}
+            translatedMessagesMap={translatedMessagesMap}
             translatingMsgId={translatingMsgId}
             selectedLanguage={selectedLanguage}
             onRegenerate={handleRegenerate}
