@@ -1,5 +1,31 @@
 import Message from '../models/Message.js';
 
+function toNullableNonNegativeNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Normalizes message token usage into { prompt, completion, total } or null
+ * without fabricating token counts when providers omit usage.
+ */
+export function normalizeMessageUsage(rawUsage) {
+  if (!rawUsage || typeof rawUsage !== 'object') return null;
+
+  const prompt = toNullableNonNegativeNumber(rawUsage.prompt ?? rawUsage.promptTokens);
+  const completion = toNullableNonNegativeNumber(rawUsage.completion ?? rawUsage.completionTokens);
+  let total = toNullableNonNegativeNumber(rawUsage.total ?? rawUsage.totalTokens);
+
+  if (total === null && prompt !== null && completion !== null) {
+    total = prompt + completion;
+  }
+
+  if (prompt === null && completion === null && total === null) {
+    return null;
+  }
+
+  return { prompt, completion, total };
+}
+
 export const MessageRepo = {
   async create({
     conversationId,
@@ -9,10 +35,12 @@ export const MessageRepo = {
     attachmentIds = [],
     provider = null,
     model = null,
+    fallbackFrom = null,
+    generationId = undefined,
     latencyMs = null,
-    usage = { prompt: 0, completion: 0 }
+    usage = null
   }) {
-    const doc = await Message.create({
+    const payload = {
       conversationId,
       userId,
       role,
@@ -20,9 +48,16 @@ export const MessageRepo = {
       attachmentIds,
       provider,
       model,
-      latencyMs,
-      usage
-    });
+      fallbackFrom,
+      latencyMs: toNullableNonNegativeNumber(latencyMs),
+      usage: normalizeMessageUsage(usage)
+    };
+
+    if (typeof generationId === 'string' && generationId.trim()) {
+      payload.generationId = generationId.trim();
+    }
+
+    const doc = await Message.create(payload);
     return doc.toObject();
   },
 

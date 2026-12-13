@@ -2,8 +2,9 @@ import mongoose from 'mongoose';
 
 const messageUsageSchema = new mongoose.Schema(
   {
-    prompt: { type: Number, default: 0, min: 0 },
-    completion: { type: Number, default: 0, min: 0 }
+    prompt: { type: Number, default: null, min: 0 },
+    completion: { type: Number, default: null, min: 0 },
+    total: { type: Number, default: null, min: 0 }
   },
   { _id: false }
 );
@@ -43,6 +44,14 @@ const messageSchema = new mongoose.Schema(
       type: String,
       default: null
     },
+    fallbackFrom: {
+      type: String,
+      default: null
+    },
+    generationId: {
+      type: String,
+      default: undefined
+    },
     latencyMs: {
       type: Number,
       default: null,
@@ -50,7 +59,7 @@ const messageSchema = new mongoose.Schema(
     },
     usage: {
       type: messageUsageSchema,
-      default: () => ({ prompt: 0, completion: 0 })
+      default: null
     },
     legacyId: {
       type: String,
