@@ -76,7 +76,8 @@ export function Header({
   selectedLanguage = 'en',
   onOpenMultiLanguageModal,
   onOpenAnalytics,
-  onOpenSearch
+  onOpenSearch,
+  onOpenDocumentLibrary
 }) {
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
@@ -341,6 +342,16 @@ export function Header({
           <button
             type="button"
             className="btn-header-action"
+            onClick={onOpenDocumentLibrary}
+            title="Document Library"
+          >
+            <PromptIcon size={14} />
+            <span>Docs</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn-header-action"
             onClick={onOpenAnalytics}
             title="Analytics Dashboard"
           >
@@ -413,6 +424,13 @@ export function Header({
                 onClick={() => { onOpenMemoryModal(); setIsMoreMenuOpen(false); }}
               >
                 <BrainIcon size={14} /> <span>Memory ({memoryCount})</span>
+              </button>
+              <button
+                type="button"
+                className="overflow-dropdown-item"
+                onClick={() => { onOpenDocumentLibrary && onOpenDocumentLibrary(); setIsMoreMenuOpen(false); }}
+              >
+                <PromptIcon size={14} /> <span>Docs</span>
               </button>
               <button
                 type="button"

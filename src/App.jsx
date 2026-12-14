@@ -13,6 +13,7 @@ import { CodeAssistantModal } from './components/CodeAssistantModal'
 import { MultiLanguageModal, SUPPORTED_LANGUAGES } from './components/MultiLanguageModal'
 import { AnalyticsDashboardModal } from './components/AnalyticsDashboardModal'
 import { GlobalSearchModal } from './components/GlobalSearchModal'
+import { DocumentLibrary } from './components/DocumentLibrary'
 import { socketManager } from './socket'
 import { EditIcon, PaperclipIcon, ImageIcon, PaletteIcon, GlobeIcon, CodeIcon, PromptIcon, MicIcon, SendIcon, StopIcon } from './components/Icons'
 import {
@@ -1007,6 +1008,7 @@ function App() {
   const [availableVoices, setAvailableVoices] = useState([]);
   const [selectedVoice, setSelectedVoice] = useState(null);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
+  const [isDocumentModalOpen, setIsDocumentModalOpen] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
 
   const [isBottom, setIsBottom] = useState(false);
@@ -2085,6 +2087,7 @@ function App() {
             onOpenMultiLanguageModal={() => setIsLangModalOpen(true)}
             onOpenAnalytics={() => setIsAnalyticsModalOpen(true)}
             onOpenSearch={() => setIsSearchModalOpen(true)}
+            onOpenDocumentLibrary={() => setIsDocumentModalOpen(true)}
           />
 
           {memoryToast && (
@@ -2281,6 +2284,13 @@ function App() {
         isOpen={isAnalyticsModalOpen}
         onClose={() => setIsAnalyticsModalOpen(false)}
         token={token}
+      />
+
+      <DocumentLibrary
+        isOpen={isDocumentModalOpen}
+        onClose={() => setIsDocumentModalOpen(false)}
+        token={token}
+        onOpenAuth={handleOpenAuth}
       />
 
       <GlobalSearchModal

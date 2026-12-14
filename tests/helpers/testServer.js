@@ -4,13 +4,14 @@ import authRoutes from '../../server/routes/auth.js';
 import chatRoutes from '../../server/routes/chat.js';
 import analyticsRoutes from '../../server/routes/analytics.js';
 import modelsRoutes from '../../server/routes/models.js';
+import documentsRoutes, { createDocumentsRouter } from '../../server/routes/documents.js';
 import { config } from '../../server/config/index.js';
 import { securityHeaders } from '../../server/middleware/securityHeaders.js';
 import { errorHandler } from '../../server/middleware/errorHandler.js';
 import { setupSocketIO } from '../../server/socket/index.js';
 import { connectDB, isMongoConnected, getReadinessStatus } from '../../server/db/mongo.js';
 
-export async function createTestAppServer({ withSocket = false, socketOptions = {}, connectMongo = true } = {}) {
+export async function createTestAppServer({ withSocket = false, socketOptions = {}, connectMongo = true, documentsIngestFn = null } = {}) {
   if (connectMongo && !isMongoConnected()) {
     await connectDB({ uri: config.mongoUri, startupPolicy: 'fail-fast', serverSelectionTimeoutMS: 3000 });
   }
@@ -22,6 +23,7 @@ export async function createTestAppServer({ withSocket = false, socketOptions = 
   app.use('/api/chat', chatRoutes);
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/models', modelsRoutes);
+  app.use('/api/documents', documentsIngestFn ? createDocumentsRouter({ ingestFn: documentsIngestFn }) : documentsRoutes);
   app.get('/api/ready', (req, res) => {
     const readiness = getReadinessStatus();
     res.status(readiness.ready ? 200 : 503).json({

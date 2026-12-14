@@ -2,6 +2,8 @@ export { UserRepo } from './UserRepo.js';
 export { ConversationRepo } from './ConversationRepo.js';
 export { MessageRepo } from './MessageRepo.js';
 export { AttachmentRepo } from './AttachmentRepo.js';
+export { DocumentRepo } from './DocumentRepo.js';
+export { DocumentChunkRepo } from './DocumentChunkRepo.js';
 export { MemoryRepo } from './MemoryRepo.js';
 export { AnalyticsEventRepo } from './AnalyticsEventRepo.js';
 export { PasswordResetTokenRepo } from './PasswordResetTokenRepo.js';
