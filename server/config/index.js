@@ -328,6 +328,14 @@ export function loadConfig(env = process.env) {
     modelConfig: MODEL_CONFIG
   });
 
+  // Phase 4.1: Centralized Tool Registry external credentials (ALL OPTIONAL)
+  const tools = Object.freeze({
+    githubToken: normalizeOptionalKey(env.GITHUB_TOKEN),
+    weatherApiKey: normalizeOptionalKey(env.WEATHER_API_KEY || env.OPENWEATHER_API_KEY),
+    currencyApiKey: normalizeOptionalKey(env.CURRENCY_API_KEY || env.EXCHANGERATE_API_KEY),
+    searchApiKey: normalizeOptionalKey(env.SEARCH_API_KEY)
+  });
+
   return Object.freeze({
     nodeEnv,
     isProduction: nodeEnv === 'production',
@@ -348,7 +356,8 @@ export function loadConfig(env = process.env) {
     rateLimit,
     security,
     ai,
-    rag
+    rag,
+    tools
   });
 }
 
