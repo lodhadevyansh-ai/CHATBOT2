@@ -6,8 +6,11 @@ import { ConversationRepo, DocumentRepo } from '../repositories/index.js';
 import { DOCUMENT_UPLOAD_LIMITS } from '../services/fileParserService.js';
 import {
   ingestUploadedDocument,
+  reprocessDocumentById,
+  deleteDocumentById,
   serializeDocument
 } from '../services/documentIngestionService.js';
+import { getUserQuotaSummary } from '../services/documentQuotaService.js';
 
 const VALID_STATUSES = new Set(['uploaded', 'processing', 'completed', 'failed']);
 const MAX_MULTIPART_BODY_BYTES = DOCUMENT_UPLOAD_LIMITS.maxBytes + 512 * 1024;
@@ -94,7 +97,10 @@ function parseJsonBase64Upload(body) {
  * Accepts optional dependency overrides for deterministic testing.
  */
 export function createDocumentsRouter({
-  ingestFn = ingestUploadedDocument
+  ingestFn = ingestUploadedDocument,
+  reprocessFn = reprocessDocumentById,
+  deleteFn = deleteDocumentById,
+  quotaSummaryFn = getUserQuotaSummary
 } = {}) {
   const router = express.Router();
 
@@ -166,9 +172,11 @@ export function createDocumentsRouter({
         }
 
         if (result.failed) {
-          return res.status(422).json({
+          const failureStatus = result.failureCode === 'QUOTA_EXCEEDED' ? 429 : 422;
+          return res.status(failureStatus).json({
             error: result.document?.error || 'Document ingestion failed.',
             code: result.failureCode || 'INGESTION_FAILED',
+            ...(result.quota ? { quota: result.quota } : {}),
             document: result.document
           });
         }
@@ -186,7 +194,8 @@ export function createDocumentsRouter({
             : 'Failed to process document upload.';
         return res.status(status).json({
           error: message,
-          code: err?.code || (status === 500 ? 'INTERNAL_ERROR' : 'INVALID_UPLOAD')
+          code: err?.code || (status === 500 ? 'INTERNAL_ERROR' : 'INVALID_UPLOAD'),
+          ...(err?.quota ? { quota: err.quota } : {})
         });
       }
     }
@@ -235,6 +244,84 @@ export function createDocumentsRouter({
       });
     } catch {
       return res.status(500).json({ error: 'Failed to load documents.' });
+    }
+  });
+
+  // GET /api/documents/quota — Safe per-user document & RAG usage quota summary (Phase 3.9)
+  router.get('/quota', requireAuth, async (req, res) => {
+    try {
+      const quota = await quotaSummaryFn(req.user.id);
+      return res.json({ quota });
+    } catch {
+      return res.status(500).json({ error: 'Failed to load document quota information.' });
+    }
+  });
+
+  // POST /api/documents/:id/reprocess — Safely reprocess an owned document from stored Attachment (Phase 3.9)
+  router.post('/:id/reprocess', requireAuth, aiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({ error: 'Invalid document ID.' });
+      }
+
+      const result = await reprocessFn({
+        userId: req.user.id,
+        documentId: id
+      });
+
+      if (result.failed) {
+        const status = result.failureCode === 'QUOTA_EXCEEDED' ? 429 : 422;
+        return res.status(status).json({
+          error: result.document?.error || 'Document reprocessing failed.',
+          code: result.failureCode || 'REPROCESS_FAILED',
+          preservedExistingChunks: Boolean(result.preservedExistingChunks),
+          ...(result.quota ? { quota: result.quota } : {}),
+          document: result.document
+        });
+      }
+
+      return res.json({
+        document: result.document
+      });
+    } catch (err) {
+      const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600
+        ? err.status
+        : 500;
+      const message =
+        status < 500 && err?.message ? err.message : 'Failed to reprocess document.';
+      return res.status(status).json({
+        error: message,
+        code: err?.code || (status === 500 ? 'INTERNAL_ERROR' : 'REPROCESS_ERROR'),
+        ...(err?.quota ? { quota: err.quota } : {})
+      });
+    }
+  });
+
+  // DELETE /api/documents/:id — Securely delete an owned document, chunks, and unreferenced Attachment (Phase 3.9)
+  router.delete('/:id', requireAuth, async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({ error: 'Invalid document ID.' });
+      }
+
+      const result = await deleteFn({
+        userId: req.user.id,
+        documentId: id
+      });
+
+      return res.json(result);
+    } catch (err) {
+      const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600
+        ? err.status
+        : 500;
+      const message =
+        status < 500 && err?.message ? err.message : 'Failed to delete document.';
+      return res.status(status).json({
+        error: message,
+        code: err?.code || (status === 500 ? 'INTERNAL_ERROR' : 'DELETE_ERROR')
+      });
     }
   });
 

@@ -4,12 +4,17 @@ import { translateMongoError } from './errors.js';
 
 export const DocumentChunkRepo = {
   /**
-   * Idempotently replaces all chunks for (userId, documentId) so retries never create duplicates.
+   * Safely replaces all chunks for (userId, documentId) so retries and reprocessing
+   * never create duplicates AND never leave a document with zero chunks if insertMany fails.
    */
-  async replaceForDocument(userId, documentId, chunks = []) {
+  async replaceForDocument(userId, documentId, chunks = [], { preservePreviousOnFailure = false } = {}) {
     if (!userId || !documentId || !mongoose.Types.ObjectId.isValid(documentId)) {
       throw new Error('Valid userId and documentId are required to persist chunks.');
     }
+
+    const previousChunks = preservePreviousOnFailure
+      ? await DocumentChunk.find({ userId, documentId }).select('+embedding').lean()
+      : [];
 
     await DocumentChunk.deleteMany({ userId, documentId });
     if (!Array.isArray(chunks) || chunks.length === 0) {
@@ -33,6 +38,9 @@ export const DocumentChunkRepo = {
       return inserted.map((d) => d.toObject());
     } catch (err) {
       await DocumentChunk.deleteMany({ userId, documentId }).catch(() => {});
+      if (preservePreviousOnFailure && previousChunks.length > 0) {
+        await DocumentChunk.insertMany(previousChunks, { ordered: true }).catch(() => {});
+      }
       throw translateMongoError(err);
     }
   },

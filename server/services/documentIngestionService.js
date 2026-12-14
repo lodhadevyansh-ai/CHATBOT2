@@ -1,3 +1,6 @@
+import mongoose from 'mongoose';
+import Document from '../models/Document.js';
+import Conversation from '../models/Conversation.js';
 import { AttachmentRepo, DocumentRepo, DocumentChunkRepo } from '../repositories/index.js';
 import {
   DOCUMENT_UPLOAD_LIMITS,
@@ -6,6 +9,11 @@ import {
 } from './fileParserService.js';
 import { chunkDocumentPages, DEFAULT_CHUNKER_CONFIG } from '../rag/chunker.js';
 import { embeddingService, validateVector } from './embeddingService.js';
+import {
+  reserveUploadQuota,
+  assertChunkCountQuotaAllowed,
+  consumeEmbeddingQuota
+} from './documentQuotaService.js';
 
 /**
  * Phase 3.5: Document Ingestion Service
@@ -153,7 +161,9 @@ export async function processDocumentById({
   chunkerOptions = DEFAULT_CHUNKER_CONFIG,
   maxExtractedChars = DOCUMENT_UPLOAD_LIMITS.maxExtractedChars,
   pdfExtractor = null,
-  docxExtractor = null
+  docxExtractor = null,
+  preserveExistingOnFailure = false,
+  quotaConfig = null
 }) {
   const lockKey = String(documentId);
   if (inFlightDocuments.has(lockKey)) {
@@ -170,6 +180,9 @@ export async function processDocumentById({
     err.status = 404;
     throw err;
   }
+
+  const previousStatus = existing.status;
+  const previousChunkCount = existing.chunkCount || 0;
 
   inFlightDocuments.add(lockKey);
   try {
@@ -201,7 +214,11 @@ export async function processDocumentById({
       throw err;
     }
 
-    // Generate embeddings with bounded concurrency and validate every vector.
+    // Enforce per-document chunk quota and daily embedding quota BEFORE calling embedding provider.
+    assertChunkCountQuotaAllowed(chunks.length, { quotaConfig });
+    await consumeEmbeddingQuota(userId, chunks.length, { quotaConfig });
+
+    // Generate ALL new embeddings in memory before touching existing stored chunks.
     let expectedDimensions = null;
     let embeddingProvider = null;
     let embeddingModel = null;
@@ -239,7 +256,9 @@ export async function processDocumentById({
       };
     });
 
-    await DocumentChunkRepo.replaceForDocument(userId, existing._id, embeddedChunks);
+    await DocumentChunkRepo.replaceForDocument(userId, existing._id, embeddedChunks, {
+      preservePreviousOnFailure: preserveExistingOnFailure
+    });
 
     const completed = await DocumentRepo.updateStatusForUser(documentId, userId, {
       status: 'completed',
@@ -257,14 +276,31 @@ export async function processDocumentById({
       failed: false
     };
   } catch (err) {
-    // Cleanup any partial chunks; preserve the original Attachment in GridFS.
+    const safeMessage = sanitizeSafeErrorMessage(err);
+
+    if (preserveExistingOnFailure && previousStatus === 'completed' && previousChunkCount > 0) {
+      // Safe reprocessing rollback: keep existing usable chunks intact and record last error.
+      const restored = await DocumentRepo.updateStatusForUser(documentId, userId, {
+        status: 'completed',
+        chunkCount: previousChunkCount,
+        error: `Reprocessing failed (existing chunks preserved): ${safeMessage}`.slice(0, 300)
+      });
+      return {
+        document: serializeDocument(restored),
+        failed: true,
+        preservedExistingChunks: true,
+        failureCode: err?.code || 'REPROCESS_FAILED',
+        ...(err?.quota ? { quota: err.quota } : {})
+      };
+    }
+
+    // Initial ingestion failure: remove any partial chunks while preserving original Attachment in GridFS.
     try {
       await DocumentChunkRepo.deleteByDocumentForUser(documentId, userId);
     } catch {
       // Best-effort cleanup; document status will still be marked failed.
     }
 
-    const safeMessage = sanitizeSafeErrorMessage(err);
     const failedDoc = await DocumentRepo.updateStatusForUser(documentId, userId, {
       status: 'failed',
       chunkCount: 0,
@@ -275,7 +311,92 @@ export async function processDocumentById({
     return {
       document: serializeDocument(failedDoc),
       failed: true,
-      failureCode: err?.code || 'INGESTION_FAILED'
+      preservedExistingChunks: false,
+      failureCode: err?.code || 'INGESTION_FAILED',
+      ...(err?.quota ? { quota: err.quota } : {})
+    };
+  } finally {
+    inFlightDocuments.delete(lockKey);
+  }
+}
+
+/**
+ * Safely reprocesses an existing owned Document from its stored GridFS Attachment.
+ * Preserves existing usable chunks if extraction, quota checks, or embedding fails.
+ */
+export async function reprocessDocumentById({
+  userId,
+  documentId,
+  embedSvc = embeddingService,
+  concurrency = DEFAULT_EMBEDDING_CONCURRENCY,
+  chunkerOptions = DEFAULT_CHUNKER_CONFIG,
+  maxExtractedChars = DOCUMENT_UPLOAD_LIMITS.maxExtractedChars,
+  pdfExtractor = null,
+  docxExtractor = null,
+  quotaConfig = null
+}) {
+  return processDocumentById({
+    userId,
+    documentId,
+    embedSvc,
+    concurrency,
+    chunkerOptions,
+    maxExtractedChars,
+    pdfExtractor,
+    docxExtractor,
+    preserveExistingOnFailure: true,
+    quotaConfig
+  });
+}
+
+/**
+ * Securely deletes an owned Document, all its DocumentChunk records, any references
+ * in the user's Conversations, and cleans up the underlying Attachment/GridFS blob
+ * only when no other Document references that Attachment.
+ */
+export async function deleteDocumentById({ userId, documentId }) {
+  const lockKey = String(documentId);
+  if (inFlightDocuments.has(lockKey)) {
+    const err = new Error('Cannot delete a document while it is currently being processed.');
+    err.code = 'DOCUMENT_ALREADY_PROCESSING';
+    err.status = 409;
+    throw err;
+  }
+
+  const existing = await DocumentRepo.findByIdForUser(documentId, userId);
+  if (!existing) {
+    const err = new Error('Document not found.');
+    err.code = 'DOCUMENT_NOT_FOUND';
+    err.status = 404;
+    throw err;
+  }
+
+  inFlightDocuments.add(lockKey);
+  try {
+    const deletedChunks = await DocumentChunkRepo.deleteByDocumentForUser(documentId, userId);
+
+    // Detach from any user conversations so conversation-scoped retrieval never references a deleted doc.
+    await Conversation.updateMany(
+      { userId: new mongoose.Types.ObjectId(String(userId)) },
+      { $pull: { documentIds: existing._id } }
+    );
+
+    await DocumentRepo.deleteForUser(documentId, userId);
+
+    // Clean up original Attachment + GridFS blob ONLY if no other Document references it.
+    let attachmentDeleted = false;
+    if (existing.attachmentId) {
+      const stillReferenced = await Document.exists({ attachmentId: existing.attachmentId });
+      if (!stillReferenced) {
+        attachmentDeleted = await AttachmentRepo.deleteForUser(existing.attachmentId, userId);
+      }
+    }
+
+    return {
+      deleted: true,
+      documentId: String(existing._id),
+      deletedChunks,
+      attachmentDeleted
     };
   } finally {
     inFlightDocuments.delete(lockKey);
@@ -315,7 +436,8 @@ export async function ingestUploadedDocument({
   maxBytes = DOCUMENT_UPLOAD_LIMITS.maxBytes,
   maxExtractedChars = DOCUMENT_UPLOAD_LIMITS.maxExtractedChars,
   pdfExtractor = null,
-  docxExtractor = null
+  docxExtractor = null,
+  quotaConfig = null
 }) {
   const validated = validateDocumentUpload({
     filename,
@@ -324,31 +446,37 @@ export async function ingestUploadedDocument({
     maxBytes
   });
 
-  const attachment = await AttachmentRepo.uploadAndCreate({
-    userId,
-    name: validated.filename,
-    mimeType: validated.canonicalMimeType,
-    buffer
-  });
+  // Enforce per-user document count and total storage quotas BEFORE storing bytes or embedding.
+  const releaseUploadQuota = await reserveUploadQuota(userId, validated.size, { quotaConfig });
 
   let doc;
   try {
-    doc = await DocumentRepo.create({
+    const attachment = await AttachmentRepo.uploadAndCreate({
       userId,
-      attachmentId: attachment._id,
-      filename: validated.filename,
+      name: validated.filename,
       mimeType: validated.canonicalMimeType,
-      size: validated.size,
-      status: 'uploaded'
+      buffer
     });
-  } catch (err) {
-    // If Document record creation itself fails before ingestion begins, remove orphaned Attachment.
+
     try {
-      await AttachmentRepo.deleteForUser(attachment._id, userId);
-    } catch {
-      // Ignore cleanup error
+      doc = await DocumentRepo.create({
+        userId,
+        attachmentId: attachment._id,
+        filename: validated.filename,
+        mimeType: validated.canonicalMimeType,
+        size: validated.size,
+        status: 'uploaded'
+      });
+    } catch (err) {
+      try {
+        await AttachmentRepo.deleteForUser(attachment._id, userId);
+      } catch {
+        // Ignore cleanup error
+      }
+      throw err;
     }
-    throw err;
+  } finally {
+    releaseUploadQuota();
   }
 
   return processDocumentById({
@@ -359,6 +487,7 @@ export async function ingestUploadedDocument({
     chunkerOptions,
     maxExtractedChars,
     pdfExtractor,
-    docxExtractor
+    docxExtractor,
+    quotaConfig
   });
 }
