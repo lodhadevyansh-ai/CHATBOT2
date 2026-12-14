@@ -8,6 +8,7 @@ import authRoutes from './routes/auth.js';
 import chatRoutes from './routes/chat.js';
 import analyticsRoutes from './routes/analytics.js';
 import modelsRoutes from './routes/models.js';
+import documentsRoutes from './routes/documents.js';
 import { connectDB, getReadinessStatus } from './db/mongo.js';
 import { config } from './config/index.js';
 import { securityHeaders } from './middleware/securityHeaders.js';
@@ -53,6 +54,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/models', modelsRoutes);
+app.use('/api/documents', documentsRoutes);
 
 // Liveness endpoint (process is alive)
 app.get('/api/health', (req, res) => {
