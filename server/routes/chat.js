@@ -5,6 +5,8 @@ import { config } from '../config/index.js';
 import { isMongoConnected, getMongoStatus } from '../db/mongo.js';
 import { jsonReadFallback } from '../db/jsonFallback.js';
 import { ConversationRepo, MessageRepo, AttachmentRepo } from '../repositories/index.js';
+import Document from '../models/Document.js';
+import { normalizeDocumentScope } from '../rag/chatRetrievalService.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { optionalAuth } from '../middleware/optionalAuth.js';
 import { aiLimiter, guestGenerateLimiter } from '../middleware/rateLimit.js';
@@ -54,6 +56,7 @@ function formatConversationSummary(doc) {
     userId: doc.userId ? doc.userId.toString() : doc.userId,
     title: doc.title,
     messageCount: doc.messageCount ?? (Array.isArray(doc.messages) ? doc.messages.length : 0),
+    documentIds: Array.isArray(doc.documentIds) ? doc.documentIds.map((id) => id.toString()) : [],
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt
   };
@@ -293,12 +296,26 @@ router.post(
     conversationId: { type: 'string', maxLength: 64 },
     idempotencyKey: { type: 'string', maxLength: 128 },
     targetLanguage: { type: 'string', maxLength: 32 },
-    language: { type: 'string', maxLength: 32 }
+    language: { type: 'string', maxLength: 32 },
+    documentScope: { type: 'string', maxLength: 32 },
+    documentIds: { type: 'array', maxItems: 50 }
   }),
   async (req, res) => {
     const io = req.app.get('io');
     const startTime = Date.now();
-    const { prompt, history, attachments, model, provider, conversationId, idempotencyKey, targetLanguage, language } = req.body;
+    const {
+      prompt,
+      history,
+      attachments,
+      model,
+      provider,
+      conversationId,
+      idempotencyKey,
+      targetLanguage,
+      language,
+      documentScope,
+      documentIds
+    } = req.body;
     const generationId =
       typeof idempotencyKey === 'string' && idempotencyKey.trim()
         ? idempotencyKey.trim()
@@ -349,6 +366,17 @@ router.post(
         return res.status(400).json({ error: `Unsupported language "${rawLang}".` });
       }
       const chosenLang = normalizeLanguageCode(rawLang, { allowAuto: true }) || 'en';
+      const resolvedDocScope = normalizeDocumentScope(documentScope, 'global');
+      if (!resolvedDocScope) {
+        return res.status(400).json({
+          error: `Unsupported documentScope "${documentScope}". Allowed values: global, conversation, none.`
+        });
+      }
+      if (resolvedDocScope === 'conversation' && (req.isGuest || !conversationId)) {
+        return res.status(400).json({
+          error: 'Conversation-scoped document retrieval requires an authenticated user and a valid conversationId.'
+        });
+      }
 
       if (io && userRoom) {
         io.to(userRoom).emit('bot_typing_start', { model: model || 'auto' });
@@ -361,7 +389,12 @@ router.post(
         model || 'auto',
         persistenceUserId,
         chosenLang,
-        { requestedProvider: provider || null }
+        {
+          requestedProvider: provider || null,
+          conversationId: conversationId || null,
+          documentScope: req.isGuest ? 'none' : resolvedDocScope,
+          documentIds: Array.isArray(documentIds) ? documentIds : []
+        }
       );
 
       const latencyMs = Math.max(0, Date.now() - startTime);
@@ -489,12 +522,26 @@ router.post(
     conversationId: { type: 'string', maxLength: 64 },
     idempotencyKey: { type: 'string', maxLength: 128 },
     targetLanguage: { type: 'string', maxLength: 32 },
-    language: { type: 'string', maxLength: 32 }
+    language: { type: 'string', maxLength: 32 },
+    documentScope: { type: 'string', maxLength: 32 },
+    documentIds: { type: 'array', maxItems: 50 }
   }),
   async (req, res) => {
     const io = req.app.get('io');
     const startTime = Date.now();
-    const { prompt, history, attachments, model, provider, conversationId, idempotencyKey, targetLanguage, language } = req.body;
+    const {
+      prompt,
+      history,
+      attachments,
+      model,
+      provider,
+      conversationId,
+      idempotencyKey,
+      targetLanguage,
+      language,
+      documentScope,
+      documentIds
+    } = req.body;
     const generationId =
       typeof idempotencyKey === 'string' && idempotencyKey.trim()
         ? idempotencyKey.trim()
@@ -521,6 +568,17 @@ router.post(
       return res.status(400).json({ error: `Unsupported language "${rawLang}".` });
     }
     const chosenLang = normalizeLanguageCode(rawLang, { allowAuto: true }) || 'en';
+    const resolvedDocScope = normalizeDocumentScope(documentScope, 'global');
+    if (!resolvedDocScope) {
+      return res.status(400).json({
+        error: `Unsupported documentScope "${documentScope}". Allowed values: global, conversation, none.`
+      });
+    }
+    if (resolvedDocScope === 'conversation' && (req.isGuest || !conversationId)) {
+      return res.status(400).json({
+        error: 'Conversation-scoped document retrieval requires an authenticated user and a valid conversationId.'
+      });
+    }
     const detectedCmd = (prompt && prompt.trim().startsWith('/')) ? prompt.trim().split(' ')[0] : null;
 
     // Set SSE response headers
@@ -622,6 +680,9 @@ router.post(
         {
           signal: abortController.signal,
           requestedProvider: provider || null,
+          conversationId: conversationId || null,
+          documentScope: req.isGuest ? 'none' : resolvedDocScope,
+          documentIds: Array.isArray(documentIds) ? documentIds : [],
           onToken: (delta) => {
             if (closed || abortController.signal.aborted) return;
             streamedText += delta;
@@ -1306,6 +1367,63 @@ router.patch(
     } catch (err) {
       console.error('Error renaming conversation:', err.message);
       res.status(500).json({ error: 'Failed to rename conversation.' });
+    }
+  }
+);
+
+// PUT /api/chat/conversations/:id/documents - Persist owner-verified document associations on a conversation (Phase 3.7)
+router.put(
+  '/conversations/:id/documents',
+  requireAuth,
+  validateBody({
+    documentIds: { type: 'array', required: true, maxItems: 50 }
+  }),
+  async (req, res) => {
+    if (!isMongoConnected()) {
+      return res.status(503).json({ error: 'Database temporarily unavailable.' });
+    }
+    try {
+      const { id } = req.params;
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(404).json({ error: 'Conversation not found.' });
+      }
+      const existing = await ConversationRepo.findByIdForUser(id, req.user.id);
+      if (!existing) {
+        return res.status(404).json({ error: 'Conversation not found.' });
+      }
+
+      const requestedIds = Array.isArray(req.body.documentIds) ? req.body.documentIds : [];
+      const uniqueIds = [...new Set(requestedIds.map((d) => String(d || '').trim()).filter(Boolean))];
+      for (const docId of uniqueIds) {
+        if (!mongoose.Types.ObjectId.isValid(docId)) {
+          return res.status(400).json({ error: 'Invalid document ID in documentIds.' });
+        }
+      }
+
+      // Verify every requested document belongs to req.user.id (never allow attaching foreign documents)
+      let ownedIds = [];
+      if (uniqueIds.length > 0) {
+        const objectIds = uniqueIds.map((docId) => new mongoose.Types.ObjectId(docId));
+        const ownedDocs = await Document.find(
+          {
+            userId: new mongoose.Types.ObjectId(String(req.user.id)),
+            _id: mongoose.trusted({ $in: objectIds })
+          },
+          { _id: 1 }
+        ).lean();
+        if (ownedDocs.length !== uniqueIds.length) {
+          return res.status(404).json({ error: 'One or more documents were not found.' });
+        }
+        ownedIds = ownedDocs.map((d) => d._id);
+      }
+
+      const updated = await ConversationRepo.setDocumentsForUser(id, req.user.id, ownedIds);
+      return res.json({
+        conversation: formatConversationSummary(updated)
+      });
+    } catch (err) {
+      console.error('Error updating conversation documents:', err.message);
+      return res.status(500).json({ error: 'Failed to update conversation documents.' });
     }
   }
 );

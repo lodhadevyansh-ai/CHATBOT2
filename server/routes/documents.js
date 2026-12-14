@@ -2,7 +2,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { requireAuth } from '../middleware/auth.js';
 import { aiLimiter } from '../middleware/rateLimit.js';
-import { DocumentRepo } from '../repositories/index.js';
+import { ConversationRepo, DocumentRepo } from '../repositories/index.js';
 import { DOCUMENT_UPLOAD_LIMITS } from '../services/fileParserService.js';
 import {
   ingestUploadedDocument,
@@ -154,6 +154,16 @@ export function createDocumentsRouter({
           mimeType: uploaded.mimeType,
           buffer: uploaded.buffer
         });
+
+        // Optional Phase 3.7 conversation association (owner-verified)
+        const rawConvId =
+          (typeof req.query.conversationId === 'string' && req.query.conversationId.trim()) ||
+          (req.body && typeof req.body === 'object' && typeof req.body.conversationId === 'string'
+            ? req.body.conversationId.trim()
+            : '');
+        if (rawConvId && mongoose.Types.ObjectId.isValid(rawConvId) && result?.document?.id) {
+          await ConversationRepo.attachDocumentsForUser(rawConvId, userId, [result.document.id]);
+        }
 
         if (result.failed) {
           return res.status(422).json({

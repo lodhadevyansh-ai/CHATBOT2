@@ -36,7 +36,18 @@ const generateId = () => {
   return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 };
 
-function ChatInput({ onSendMessage, isLoading, onTypingStart, onTypingStop, selectedLanguage = 'en', onStopGeneration }) {
+function ChatInput({
+  onSendMessage,
+  isLoading,
+  onTypingStart,
+  onTypingStop,
+  selectedLanguage = 'en',
+  onStopGeneration,
+  isAuthenticated = false,
+  hasActiveConversation = false,
+  documentScope = 'global',
+  onChangeDocumentScope
+}) {
   const [inputText, setInputText] = useState('');
   const [attachments, setAttachments] = useState([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -360,6 +371,23 @@ function ChatInput({ onSendMessage, isLoading, onTypingStart, onTypingStop, sele
         >
           <MicIcon size={18} />
         </button>
+
+        {isAuthenticated && onChangeDocumentScope && (
+          <select
+            className="doc-scope-select"
+            value={documentScope === 'conversation' && !hasActiveConversation ? 'global' : documentScope}
+            onChange={(e) => onChangeDocumentScope(e.target.value)}
+            aria-label="Document retrieval scope"
+            title="Choose which uploaded documents the assistant can reference"
+            disabled={isLoading}
+          >
+            <option value="global">Docs: All mine</option>
+            <option value="conversation" disabled={!hasActiveConversation}>
+              Docs: This chat
+            </option>
+            <option value="none">Docs: Off</option>
+          </select>
+        )}
 
         <input
           ref={textInputRef}
@@ -1009,6 +1037,10 @@ function App() {
   const [selectedVoice, setSelectedVoice] = useState(null);
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [isDocumentModalOpen, setIsDocumentModalOpen] = useState(false);
+  const [documentScope, setDocumentScope] = useState(() => {
+    const saved = localStorage.getItem('chatbot_doc_scope');
+    return saved === 'global' || saved === 'conversation' || saved === 'none' ? saved : 'global';
+  });
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
 
   const [isBottom, setIsBottom] = useState(false);
@@ -1693,6 +1725,12 @@ function App() {
     if (token) generateHeaders['Authorization'] = `Bearer ${token}`;
 
     const modelPayload = buildGenerationModelPayload(modelsCatalog, selectedModel);
+    const effectiveDocScope =
+      !token
+        ? 'none'
+        : documentScope === 'conversation' && !activeConvId
+          ? 'global'
+          : documentScope;
     const requestBody = {
       prompt: inputText,
       history: historyContext,
@@ -1700,6 +1738,7 @@ function App() {
       ...modelPayload,
       targetLanguage: selectedLanguage,
       idempotencyKey: generateId(),
+      ...(token ? { documentScope: effectiveDocScope } : {}),
       ...(token && activeConvId ? { conversationId: activeConvId } : {})
     };
 
@@ -2136,6 +2175,13 @@ function App() {
               onTypingStop={handleTypingStop}
               selectedLanguage={selectedLanguage}
               onStopGeneration={handleStopGeneration}
+              isAuthenticated={Boolean(token)}
+              hasActiveConversation={Boolean(activeConvId)}
+              documentScope={documentScope}
+              onChangeDocumentScope={(nextScope) => {
+                setDocumentScope(nextScope);
+                localStorage.setItem('chatbot_doc_scope', nextScope);
+              }}
             />
           )}
 
@@ -2171,6 +2217,13 @@ function App() {
               onTypingStop={handleTypingStop}
               selectedLanguage={selectedLanguage}
               onStopGeneration={handleStopGeneration}
+              isAuthenticated={Boolean(token)}
+              hasActiveConversation={Boolean(activeConvId)}
+              documentScope={documentScope}
+              onChangeDocumentScope={(nextScope) => {
+                setDocumentScope(nextScope);
+                localStorage.setItem('chatbot_doc_scope', nextScope);
+              }}
             />
           )}
 
@@ -2290,6 +2343,7 @@ function App() {
         isOpen={isDocumentModalOpen}
         onClose={() => setIsDocumentModalOpen(false)}
         token={token}
+        activeConversationId={activeConvId}
         onOpenAuth={handleOpenAuth}
       />
 

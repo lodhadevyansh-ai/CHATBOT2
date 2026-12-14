@@ -11,6 +11,8 @@ import { modelRouter } from '../ai/modelRouter.js';
 import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWebSearchResults as searchServiceFetchWebResults } from '../ai/searchService.js';
 import { getOfflineCodeAnalysis } from './offlineCodeAnalysis.js';
+import { retrieveChatDocumentContext } from '../rag/chatRetrievalService.js';
+import { config } from '../config/index.js';
 
 /**
  * Shared generation helper using centralized contextBuilder (Phase 2.3)
@@ -22,6 +24,7 @@ async function routeWithContext({
   prompt = '',
   history = [],
   documents = [],
+  retrievedChunks = [],
   images = [],
   memories = [],
   languageInstruction = '',
@@ -38,6 +41,8 @@ async function routeWithContext({
     history,
     memories: Array.isArray(memories) ? memories : [],
     documents: Array.isArray(documents) ? documents : [],
+    retrievedChunks: Array.isArray(retrievedChunks) ? retrievedChunks : [],
+    maxRetrievedContextChars: config.rag.maxContextChars,
     searchContext,
     isSearchGrounded,
     languageInstruction
@@ -299,7 +304,16 @@ export function generateAIResponse(
   targetLanguage = 'en',
   options = {}
 ) {
-  const { stream = false, onToken = null, signal = null, requestedProvider = null } = options || {};
+  const {
+    stream = false,
+    onToken = null,
+    signal = null,
+    requestedProvider = null,
+    conversationId = null,
+    documentScope = 'global',
+    documentIds = [],
+    ragRetrievalFn = retrieveChatDocumentContext
+  } = options || {};
   let streamedAnyChunk = false;
   const wrappedOnToken = typeof onToken === 'function'
     ? (delta) => {
@@ -354,8 +368,8 @@ export function generateAIResponse(
       }
     }
 
-    // 2. Parallel relevance-ranked top-k memory retrieval and attachment parsing (Phase 3.4)
-    const [retrievalResult, parsedAttachments] = await Promise.all([
+    // 2. Parallel relevance-ranked top-k memory retrieval, attachment parsing, and Phase 3.7 document RAG retrieval
+    const [retrievalResult, parsedAttachments, docRetrievalResult] = await Promise.all([
       userId
         ? retrieveRelevantMemories(userId, prompt, { signal }).catch(() => ({
             memories: [],
@@ -366,10 +380,38 @@ export function generateAIResponse(
         : Promise.resolve({ memories: [], scored: [], fallbackUsed: false, fallbackReason: 'guest' }),
       Array.isArray(attachments) && attachments.length > 0
         ? Promise.all(attachments.map(att => parseAttachment(att)))
-        : Promise.resolve([])
+        : Promise.resolve([]),
+      userId && prompt && typeof ragRetrievalFn === 'function'
+        ? ragRetrievalFn({
+            userId,
+            query: prompt,
+            conversationId,
+            documentScope,
+            documentIds,
+            signal
+          }).catch((err) => {
+            if (signal?.aborted || err?.callerAborted || err?.code === 'ABORTED') throw err;
+            return {
+              chunks: [],
+              scope: documentScope || 'global',
+              strategy: null,
+              skipped: false,
+              unavailable: true,
+              reason: err?.code || 'retrieval_error'
+            };
+          })
+        : Promise.resolve({
+            chunks: [],
+            scope: 'none',
+            strategy: null,
+            skipped: true,
+            unavailable: false,
+            reason: 'guest_or_empty'
+          })
     ]);
 
     const userMemories = Array.isArray(retrievalResult?.memories) ? retrievalResult.memories : [];
+    const retrievedChunks = Array.isArray(docRetrievalResult?.chunks) ? docRetrievalResult.chunks : [];
 
     // Update lastUsedAt in a single batched write ONLY for memories actually selected for chat context
     if (userId && userMemories.length > 0) {
@@ -430,6 +472,7 @@ export function generateAIResponse(
             prompt,
             history,
             documents,
+            retrievedChunks,
             images: imageParts,
             memories: userMemories,
             languageInstruction: langInstruction,
@@ -485,6 +528,7 @@ export function generateAIResponse(
               prompt,
               history,
               documents,
+              retrievedChunks,
               images: imageParts,
               memories: userMemories,
               languageInstruction: langInstruction,
@@ -524,6 +568,7 @@ export function generateAIResponse(
           prompt,
           history,
           documents,
+          retrievedChunks,
           images: imageParts,
           memories: userMemories,
           languageInstruction: langInstruction,
@@ -634,9 +679,11 @@ export function generateAIResponseStream(
   modelProvider = 'auto',
   userId = 'default_user',
   targetLanguage = 'en',
-  { onToken = null, signal = null, requestedProvider = null } = {}
+  options = {}
 ) {
+  const { onToken = null, signal = null, requestedProvider = null, ...restOptions } = options || {};
   return generateAIResponse(prompt, history, attachments, modelProvider, userId, targetLanguage, {
+    ...restOptions,
     stream: true,
     onToken,
     signal,
