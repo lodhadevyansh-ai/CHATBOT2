@@ -68,6 +68,7 @@ const documentChunkSchema = new mongoose.Schema(
 
 documentChunkSchema.index({ userId: 1, documentId: 1, chunkIndex: 1 }, { unique: true });
 documentChunkSchema.index({ userId: 1, createdAt: -1 });
+documentChunkSchema.index({ text: 'text' });
 
 const DocumentChunk =
   mongoose.models.DocumentChunk || mongoose.model('DocumentChunk', documentChunkSchema);

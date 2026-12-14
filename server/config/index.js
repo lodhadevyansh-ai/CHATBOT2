@@ -246,6 +246,48 @@ export function loadConfig(env = process.env) {
     parsePositiveInt(env.RAG_MAX_DOCUMENTS, 10, 'RAG_MAX_DOCUMENTS')
   );
 
+  // Phase 3.9: Hybrid search, reranking, and per-user document quotas
+  const hybridEnabled =
+    String(env.RAG_HYBRID_ENABLED ?? 'true').trim().toLowerCase() !== 'false';
+  const rawVectorWeight = Number.parseFloat(env.RAG_VECTOR_WEIGHT);
+  const vectorWeight =
+    Number.isFinite(rawVectorWeight) && rawVectorWeight >= 0 ? rawVectorWeight : 0.65;
+  const rawKeywordWeight = Number.parseFloat(env.RAG_KEYWORD_WEIGHT);
+  const keywordWeight =
+    Number.isFinite(rawKeywordWeight) && rawKeywordWeight >= 0 ? rawKeywordWeight : 0.35;
+  const rrfK = Math.min(200, parsePositiveInt(env.RAG_RRF_K, 60, 'RAG_RRF_K'));
+  const rerankEnabled =
+    String(env.RAG_RERANK_ENABLED ?? 'true').trim().toLowerCase() !== 'false';
+  const rerankMaxCandidates = Math.min(
+    100,
+    parsePositiveInt(env.RAG_RERANK_MAX_CANDIDATES, 25, 'RAG_RERANK_MAX_CANDIDATES')
+  );
+
+  const quotas = Object.freeze({
+    maxDocumentsPerUser: parsePositiveInt(env.RAG_QUOTA_MAX_DOCUMENTS, 50, 'RAG_QUOTA_MAX_DOCUMENTS'),
+    maxTotalBytesPerUser: parsePositiveInt(
+      env.RAG_QUOTA_MAX_TOTAL_BYTES,
+      100 * 1024 * 1024,
+      'RAG_QUOTA_MAX_TOTAL_BYTES'
+    ),
+    maxChunksPerDocument: parsePositiveInt(
+      env.RAG_QUOTA_MAX_CHUNKS_PER_DOC,
+      500,
+      'RAG_QUOTA_MAX_CHUNKS_PER_DOC'
+    ),
+    maxEmbeddingOpsPerDay: parsePositiveInt(
+      env.RAG_QUOTA_MAX_EMBEDDINGS_PER_DAY,
+      2000,
+      'RAG_QUOTA_MAX_EMBEDDINGS_PER_DAY'
+    ),
+    maxRetrievalOpsPerDay: parsePositiveInt(
+      env.RAG_QUOTA_MAX_RETRIEVALS_PER_DAY,
+      500,
+      'RAG_QUOTA_MAX_RETRIEVALS_PER_DAY'
+    ),
+    windowType: 'fixed_utc_day'
+  });
+
   const rag = Object.freeze({
     vectorSearchStrategy,
     atlasVectorSearchEnabled,
@@ -255,7 +297,14 @@ export function loadConfig(env = process.env) {
     minSimilarity: ragMinSimilarity,
     maxContextChars: ragMaxContextChars,
     maxDocuments: ragMaxDocuments,
-    isAtlasUri
+    isAtlasUri,
+    hybridEnabled,
+    vectorWeight,
+    keywordWeight,
+    rrfK,
+    rerankEnabled,
+    rerankMaxCandidates,
+    quotas
   });
 
   const ai = Object.freeze({

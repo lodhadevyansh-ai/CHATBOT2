@@ -569,6 +569,8 @@ describe('Phase 3.6: Document Chunk Vector Search', () => {
         atlasEnabled: true,
         atlasIndexName: 'document_chunks_vector_index',
         maxLocalCandidateChunks: 500,
+        hybridEnabled: false,
+        rerankEnabled: false,
         embedSvc: {
           async embedQuery(q) {
             mockEmbedCalls.push(q);

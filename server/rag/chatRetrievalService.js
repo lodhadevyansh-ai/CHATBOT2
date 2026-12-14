@@ -3,6 +3,7 @@ import Document from '../models/Document.js';
 import { ConversationRepo } from '../repositories/index.js';
 import { config } from '../config/index.js';
 import { defaultDocumentRetriever } from './retriever.js';
+import { consumeRetrievalQuota } from '../services/documentQuotaService.js';
 
 /**
  * Phase 3.7: Chat Document Retrieval Service (RAG)
@@ -173,7 +174,9 @@ export async function retrieveChatDocumentContext({
   signal = null,
   retriever = defaultDocumentRetriever,
   conversationRepo = ConversationRepo,
-  documentModel = Document
+  documentModel = Document,
+  enforceQuota = true,
+  quotaConfig = null
 } = {}) {
   const scope = normalizeDocumentScope(documentScope);
   if (!scope) {
@@ -307,6 +310,10 @@ export async function retrieveChatDocumentContext({
   }
 
   try {
+    if (enforceQuota) {
+      await consumeRetrievalQuota(String(userId), 1, { quotaConfig });
+    }
+
     const retrieval = await retriever.retrieveRelevantChunks({
       userId: String(userId),
       query: cleanQuery,

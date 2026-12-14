@@ -11,7 +11,13 @@ import { errorHandler } from '../../server/middleware/errorHandler.js';
 import { setupSocketIO } from '../../server/socket/index.js';
 import { connectDB, isMongoConnected, getReadinessStatus } from '../../server/db/mongo.js';
 
-export async function createTestAppServer({ withSocket = false, socketOptions = {}, connectMongo = true, documentsIngestFn = null } = {}) {
+export async function createTestAppServer({
+  withSocket = false,
+  socketOptions = {},
+  connectMongo = true,
+  documentsIngestFn = null,
+  documentsReprocessFn = null
+} = {}) {
   if (connectMongo && !isMongoConnected()) {
     await connectDB({ uri: config.mongoUri, startupPolicy: 'fail-fast', serverSelectionTimeoutMS: 3000 });
   }
@@ -23,7 +29,15 @@ export async function createTestAppServer({ withSocket = false, socketOptions = 
   app.use('/api/chat', chatRoutes);
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/models', modelsRoutes);
-  app.use('/api/documents', documentsIngestFn ? createDocumentsRouter({ ingestFn: documentsIngestFn }) : documentsRoutes);
+  app.use(
+    '/api/documents',
+    documentsIngestFn || documentsReprocessFn
+      ? createDocumentsRouter({
+          ...(documentsIngestFn ? { ingestFn: documentsIngestFn } : {}),
+          ...(documentsReprocessFn ? { reprocessFn: documentsReprocessFn } : {})
+        })
+      : documentsRoutes
+  );
   app.get('/api/ready', (req, res) => {
     const readiness = getReadinessStatus();
     res.status(readiness.ready ? 200 : 503).json({

@@ -37,10 +37,31 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
   });
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [busyDocId, setBusyDocId] = useState(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [quota, setQuota] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [uploadError, setUploadError] = useState(null);
   const [uploadNotice, setUploadNotice] = useState(null);
   const fileInputRef = useRef(null);
+
+  const fetchQuota = useCallback(async () => {
+    if (!token) {
+      setQuota(null);
+      return;
+    }
+    try {
+      const res = await fetch('/api/documents/quota', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setQuota(data.quota || null);
+      }
+    } catch {
+      // Non-fatal quota display refresh failure
+    }
+  }, [token]);
 
   const fetchDocuments = useCallback(
     async (page = 1) => {
@@ -85,11 +106,65 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
     if (isOpen && token) {
       setUploadError(null);
       setUploadNotice(null);
+      setConfirmDeleteId(null);
       fetchDocuments(1);
+      fetchQuota();
     }
-  }, [isOpen, token, fetchDocuments]);
+  }, [isOpen, token, fetchDocuments, fetchQuota]);
 
   if (!isOpen) return null;
+
+  const handleReprocess = async (doc) => {
+    if (!token || !doc?.id || busyDocId || isUploading) return;
+    setBusyDocId(doc.id);
+    setConfirmDeleteId(null);
+    setUploadError(null);
+    setUploadNotice(null);
+    try {
+      const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}/reprocess`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setUploadError(data.error || `Failed to reprocess "${doc.filename}".`);
+      } else {
+        setUploadNotice(
+          `Reprocessed "${doc.filename}" (${data.document?.chunkCount ?? doc.chunkCount} chunks).`
+        );
+      }
+      await Promise.all([fetchDocuments(pagination.page), fetchQuota()]);
+    } catch (err) {
+      setUploadError(err?.message || 'Failed to reprocess document.');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const handleDelete = async (doc) => {
+    if (!token || !doc?.id || busyDocId || isUploading) return;
+    setBusyDocId(doc.id);
+    setUploadError(null);
+    setUploadNotice(null);
+    try {
+      const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Failed to delete "${doc.filename}".`);
+      }
+      setConfirmDeleteId(null);
+      setUploadNotice(`Deleted "${doc.filename}".`);
+      const nextPage = documents.length === 1 && pagination.page > 1 ? pagination.page - 1 : pagination.page;
+      await Promise.all([fetchDocuments(nextPage), fetchQuota()]);
+    } catch (err) {
+      setUploadError(err?.message || 'Failed to delete document.');
+    } finally {
+      setBusyDocId(null);
+    }
+  };
 
   const handleFileChange = async (event) => {
     const file = event.target.files && event.target.files[0];
@@ -120,7 +195,7 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
         if (data.document) {
           // Document was saved in GridFS/MongoDB but failed extraction or embedding.
           setUploadError(data.error || data.document.error || 'Document processing failed.');
-          await fetchDocuments(1);
+          await Promise.all([fetchDocuments(1), fetchQuota()]);
           return;
         }
         throw new Error(data.error || `Upload failed (${res.status})`);
@@ -132,7 +207,7 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
           ? `Ingested "${uploadedDoc.filename}" (${uploadedDoc.chunkCount} chunk${uploadedDoc.chunkCount === 1 ? '' : 's'}).`
           : 'Document uploaded and ingested.'
       );
-      await fetchDocuments(1);
+      await Promise.all([fetchDocuments(1), fetchQuota()]);
     } catch (err) {
       setUploadError(err?.message || 'Failed to upload document.');
     } finally {
@@ -194,8 +269,11 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
               <button
                 type="button"
                 className="doclib-btn-secondary"
-                onClick={() => fetchDocuments(pagination.page)}
-                disabled={isLoading || isUploading}
+                onClick={() => {
+                  fetchDocuments(pagination.page);
+                  fetchQuota();
+                }}
+                disabled={isLoading || isUploading || Boolean(busyDocId)}
               >
                 {isLoading ? 'Refreshing...' : 'Refresh'}
               </button>
@@ -203,6 +281,23 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
                 {pagination.total} document{pagination.total === 1 ? '' : 's'}
               </span>
             </div>
+
+            {quota && (
+              <div className="doclib-quota-bar" aria-label="Document usage quota">
+                <span>
+                  Docs: {quota.documents?.used ?? 0}/{quota.documents?.limit ?? '—'}
+                </span>
+                <span>•</span>
+                <span>
+                  Storage: {formatFileSize(quota.storageBytes?.used ?? 0)} /{' '}
+                  {formatFileSize(quota.storageBytes?.limit ?? 0)}
+                </span>
+                <span>•</span>
+                <span>
+                  Daily embeds: {quota.embeddingOpsToday?.used ?? 0}/{quota.embeddingOpsToday?.limit ?? '—'}
+                </span>
+              </div>
+            )}
 
             {uploadNotice && (
               <div className="doclib-banner doclib-banner-success" role="status">
@@ -259,6 +354,48 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
                       {doc.status === 'failed' && doc.error && (
                         <div className="doclib-item-error">{doc.error}</div>
                       )}
+                      {doc.status === 'completed' && doc.error && (
+                        <div className="doclib-item-error">{doc.error}</div>
+                      )}
+                      <div className="doclib-item-actions">
+                        <button
+                          type="button"
+                          className="doclib-action-btn"
+                          disabled={Boolean(busyDocId) || isUploading}
+                          onClick={() => handleReprocess(doc)}
+                        >
+                          {busyDocId === doc.id ? 'Working...' : 'Reprocess'}
+                        </button>
+                        {confirmDeleteId === doc.id ? (
+                          <>
+                            <button
+                              type="button"
+                              className="doclib-action-btn doclib-action-danger"
+                              disabled={Boolean(busyDocId) || isUploading}
+                              onClick={() => handleDelete(doc)}
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              className="doclib-action-btn"
+                              disabled={Boolean(busyDocId)}
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="doclib-action-btn doclib-action-danger"
+                            disabled={Boolean(busyDocId) || isUploading}
+                            onClick={() => setConfirmDeleteId(doc.id)}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))
