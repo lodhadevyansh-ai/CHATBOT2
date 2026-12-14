@@ -95,7 +95,10 @@ function buildQAPairs(messages = [], attachmentMap = new Map()) {
         ...(hasAnswer && next.model ? { model: next.model } : {}),
         ...(hasAnswer && next.fallbackFrom ? { fallbackFrom: next.fallbackFrom } : {}),
         ...(hasAnswer && typeof next.latencyMs === 'number' ? { latencyMs: next.latencyMs } : {}),
-        ...(hasAnswer && next.usage ? { usage: next.usage } : {})
+        ...(hasAnswer && next.usage ? { usage: next.usage } : {}),
+        ...(hasAnswer && Array.isArray(next.citations) && next.citations.length > 0
+          ? { citations: next.citations }
+          : {})
       });
       if (hasAnswer) i += 1;
     } else if (m.role === 'assistant') {
@@ -346,6 +349,7 @@ router.post(
             provider: existingPair.assistantMessage.provider,
             model: existingPair.assistantMessage.model,
             usage: existingPair.assistantMessage.usage,
+            citations: existingPair.assistantMessage.citations || [],
             fallbackFrom: existingPair.assistantMessage.fallbackFrom,
             latencyMs: existingPair.assistantMessage.latencyMs ?? 0,
             conversationId: existingPair.assistantMessage.conversationId,
@@ -405,6 +409,7 @@ router.post(
       const actualProvider = result?.provider ?? null;
       const actualModel = result?.model ?? null;
       const actualUsage = result?.usage ?? null;
+      const validatedCitations = req.isGuest ? [] : (Array.isArray(result?.citations) ? result.citations : []);
       const fallbackFrom = result?.fallbackFrom ?? null;
       const generationSucceeded = Boolean(actualProvider);
 
@@ -423,7 +428,8 @@ router.post(
             model: actualModel,
             fallbackFrom,
             latencyMs,
-            usage: actualUsage
+            usage: actualUsage,
+            citations: validatedCitations
           });
         } catch (persistErr) {
           console.error('Error persisting chat messages:', persistErr?.code || 'PERSISTENCE_ERROR');
@@ -483,6 +489,7 @@ router.post(
         provider: actualProvider,
         model: actualModel,
         usage: actualUsage,
+        citations: validatedCitations,
         fallbackFrom,
         latencyMs,
         ...(persisted
@@ -649,6 +656,7 @@ router.post(
             provider: existingPair.assistantMessage.provider,
             model: existingPair.assistantMessage.model,
             usage: existingPair.assistantMessage.usage,
+            citations: existingPair.assistantMessage.citations || [],
             fallbackFrom: existingPair.assistantMessage.fallbackFrom,
             latencyMs: existingPair.assistantMessage.latencyMs ?? 0,
             streamed: false,
@@ -707,6 +715,7 @@ router.post(
       const actualProvider = result?.provider ?? null;
       const actualModel = result?.model ?? null;
       const actualUsage = result?.usage ?? null;
+      const validatedCitations = req.isGuest ? [] : (Array.isArray(result?.citations) ? result.citations : []);
       const fallbackFrom = result?.fallbackFrom ?? null;
       const streamed = Boolean(result?.streamed);
       const generationSucceeded = Boolean(actualProvider);
@@ -725,7 +734,8 @@ router.post(
           model: actualModel,
           fallbackFrom,
           latencyMs,
-          usage: actualUsage
+          usage: actualUsage,
+          citations: validatedCitations
         });
       }
 
@@ -756,6 +766,7 @@ router.post(
         provider: actualProvider,
         model: actualModel,
         usage: actualUsage,
+        citations: validatedCitations,
         fallbackFrom,
         latencyMs,
         streamed,

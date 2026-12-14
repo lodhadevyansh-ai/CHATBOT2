@@ -9,6 +9,18 @@ const messageUsageSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const messageCitationSchema = new mongoose.Schema(
+  {
+    reference: { type: Number, required: true, min: 1 },
+    chunkId: { type: String, required: true, trim: true },
+    documentId: { type: String, required: true, trim: true },
+    filename: { type: String, required: true, trim: true, maxlength: 255 },
+    page: { type: Number, default: null, min: 1 },
+    chunkIndex: { type: Number, default: null, min: 0 }
+  },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     conversationId: {
@@ -60,6 +72,10 @@ const messageSchema = new mongoose.Schema(
     usage: {
       type: messageUsageSchema,
       default: null
+    },
+    citations: {
+      type: [messageCitationSchema],
+      default: undefined
     },
     legacyId: {
       type: String,

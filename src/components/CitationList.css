@@ -1,0 +1,103 @@
+.citation-list-container {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.citation-chips-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.citation-list-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-secondary, #9ca3af);
+  margin-right: 2px;
+}
+
+.citation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary, inherit);
+  font-size: 0.74rem;
+  cursor: pointer;
+  max-width: 220px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.citation-chip:hover,
+.citation-chip.active {
+  background: rgba(79, 70, 229, 0.16);
+  border-color: var(--accent-color, #6366f1);
+}
+
+.citation-chip-ref {
+  font-weight: 600;
+  color: var(--accent-color, #818cf8);
+  flex-shrink: 0;
+}
+
+.citation-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.citation-chip-page {
+  color: var(--text-secondary, #9ca3af);
+  flex-shrink: 0;
+}
+
+.citation-detail-popover {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.14));
+  background: var(--bg-surface, rgba(30, 30, 46, 0.92));
+  font-size: 0.78rem;
+}
+
+.citation-detail-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.citation-detail-badge {
+  font-weight: 700;
+  color: var(--accent-color, #818cf8);
+}
+
+.citation-detail-filename {
+  font-weight: 500;
+}
+
+.citation-detail-page {
+  color: var(--text-secondary, #9ca3af);
+}
+
+.citation-detail-close {
+  margin-left: auto;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary, #9ca3af);
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+.citation-detail-close:hover {
+  color: var(--text-primary, #f3f4f6);
+}
