@@ -92,7 +92,7 @@ describe('Phase 3.7: Document Retrieval in Chat (RAG)', () => {
       const block = ctx.blocks.retrievedDocuments;
       assert.ok(block.startsWith('<retrieved_document_context>'));
       assert.ok(block.endsWith('</retrieved_document_context>'));
-      assert.match(block, /DOCUMENT 1/);
+      assert.match(block, /DOCUMENT \[1\]/);
       assert.match(block, /Filename: untrusted-notes\.pdf/);
       assert.match(block, /Page: 4/);
       assert.match(block, /\[delimiter-removed\]/);

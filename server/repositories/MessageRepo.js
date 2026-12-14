@@ -40,7 +40,8 @@ export const MessageRepo = {
       fallbackFrom = null,
       generationId = undefined,
       latencyMs = null,
-      usage = null
+      usage = null,
+      citations = undefined
     },
     options = {}
   ) {
@@ -59,6 +60,10 @@ export const MessageRepo = {
 
     if (typeof generationId === 'string' && generationId.trim()) {
       payload.generationId = generationId.trim();
+    }
+
+    if (Array.isArray(citations) && citations.length > 0) {
+      payload.citations = citations;
     }
 
     if (options?.session) {

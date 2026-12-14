@@ -85,6 +85,9 @@ export function finalizeStreamedMessage(messages, messageId, finalText, metadata
       ...(metadata.provider ? { provider: metadata.provider } : {}),
       ...(metadata.model ? { model: metadata.model } : {}),
       ...(metadata.usage !== undefined ? { usage: metadata.usage } : {}),
+      ...(Array.isArray(metadata.citations) && metadata.citations.length > 0
+        ? { citations: metadata.citations }
+        : {}),
       ...(metadata.fallbackFrom ? { fallbackFrom: metadata.fallbackFrom } : {})
     };
   });
@@ -118,12 +121,19 @@ export function reconcilePersistedMessages(
     }
 
     if (tempAssistantMsgId && msg.id === tempAssistantMsgId) {
+      const resolvedCitations =
+        Array.isArray(assistantMessage?.citations) && assistantMessage.citations.length > 0
+          ? assistantMessage.citations
+          : Array.isArray(metadata?.citations) && metadata.citations.length > 0
+            ? metadata.citations
+            : undefined;
       return {
         ...msg,
         ...(persistedAssistantId ? { id: persistedAssistantId } : {}),
         message: finalResponse,
         isStreaming: false,
         stopped: false,
+        ...(resolvedCitations ? { citations: resolvedCitations } : {}),
         ...(metadata.provider ? { provider: metadata.provider } : {}),
         ...(metadata.model ? { model: metadata.model } : {}),
         ...(metadata.usage !== undefined ? { usage: metadata.usage } : {}),

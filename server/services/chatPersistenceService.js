@@ -40,7 +40,10 @@ export function formatPersistedMessage(doc) {
       fallbackFrom: doc.fallbackFrom ?? null,
       generationId: doc.generationId ?? null,
       latencyMs: typeof doc.latencyMs === 'number' ? doc.latencyMs : null,
-      usage: doc.usage ?? null
+      usage: doc.usage ?? null,
+      ...(Array.isArray(doc.citations) && doc.citations.length > 0
+        ? { citations: doc.citations }
+        : {})
     };
   }
   return {
@@ -147,7 +150,8 @@ export async function persistMessagePairAtomic(
     model = null,
     fallbackFrom = null,
     latencyMs = null,
-    usage = null
+    usage = null,
+    citations = []
   },
   deps = {}
 ) {
@@ -260,6 +264,9 @@ export async function persistMessagePairAtomic(
         { session }
       );
 
+      const normalizedCitations =
+        Array.isArray(citations) && citations.length > 0 ? citations : undefined;
+
       assistantDoc = await msgRepo.create(
         {
           conversationId: targetConv._id,
@@ -271,7 +278,8 @@ export async function persistMessagePairAtomic(
           fallbackFrom,
           generationId,
           latencyMs,
-          usage
+          usage,
+          ...(normalizedCitations ? { citations: normalizedCitations } : {})
         },
         { session }
       );
@@ -330,6 +338,9 @@ export async function persistMessagePairAtomic(
       });
       createdMessageIds.push(userDoc._id);
 
+      const normalizedCitations =
+        Array.isArray(citations) && citations.length > 0 ? citations : undefined;
+
       assistantDoc = await msgRepo.create({
         conversationId: targetConv._id,
         userId,
@@ -340,7 +351,8 @@ export async function persistMessagePairAtomic(
         fallbackFrom,
         generationId,
         latencyMs,
-        usage
+        usage,
+        ...(normalizedCitations ? { citations: normalizedCitations } : {})
       });
       createdMessageIds.push(assistantDoc._id);
 

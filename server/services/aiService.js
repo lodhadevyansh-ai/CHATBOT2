@@ -12,6 +12,7 @@ import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWebSearchResults as searchServiceFetchWebResults } from '../ai/searchService.js';
 import { getOfflineCodeAnalysis } from './offlineCodeAnalysis.js';
 import { retrieveChatDocumentContext } from '../rag/chatRetrievalService.js';
+import { buildCitationRegistry, validateCitations } from '../rag/citations.js';
 import { config } from '../config/index.js';
 
 /**
@@ -25,6 +26,7 @@ async function routeWithContext({
   history = [],
   documents = [],
   retrievedChunks = [],
+  citationRegistry = null,
   images = [],
   memories = [],
   languageInstruction = '',
@@ -42,6 +44,7 @@ async function routeWithContext({
     memories: Array.isArray(memories) ? memories : [],
     documents: Array.isArray(documents) ? documents : [],
     retrievedChunks: Array.isArray(retrievedChunks) ? retrievedChunks : [],
+    citationRegistry,
     maxRetrievedContextChars: config.rag.maxContextChars,
     searchContext,
     isSearchGrounded,
@@ -412,6 +415,7 @@ export function generateAIResponse(
 
     const userMemories = Array.isArray(retrievalResult?.memories) ? retrievalResult.memories : [];
     const retrievedChunks = Array.isArray(docRetrievalResult?.chunks) ? docRetrievalResult.chunks : [];
+    const citationRegistry = buildCitationRegistry(retrievedChunks);
 
     // Update lastUsedAt in a single batched write ONLY for memories actually selected for chat context
     if (userId && userMemories.length > 0) {
@@ -473,6 +477,7 @@ export function generateAIResponse(
             history,
             documents,
             retrievedChunks,
+            citationRegistry,
             images: imageParts,
             memories: userMemories,
             languageInstruction: langInstruction,
@@ -529,6 +534,7 @@ export function generateAIResponse(
               history,
               documents,
               retrievedChunks,
+              citationRegistry,
               images: imageParts,
               memories: userMemories,
               languageInstruction: langInstruction,
@@ -569,6 +575,7 @@ export function generateAIResponse(
           history,
           documents,
           retrievedChunks,
+          citationRegistry,
           images: imageParts,
           memories: userMemories,
           languageInstruction: langInstruction,
@@ -655,11 +662,17 @@ All configured AI providers (**Google Gemini**, **OpenAI**, and **Groq**) were u
 
     console.log(`[AI FINAL] response source: ${responseSource}`);
 
+    // Validate inline citations strictly against this request's citation registry (Phase 3.8)
+    const validatedCitationResult = validateCitations(aiResult, citationRegistry);
+    const finalResponseText = validatedCitationResult.sanitizedText || aiResult;
+    const validatedCitations = validatedCitationResult.citations;
+
     // Native LLM output language (via contextBuilder system instruction) is the single primary
     // response-language mechanism (Phase 2.12) — no post-hoc re-translation of LLM answers.
     const memResult = await memoryExtractionPromise;
     return {
-      response: aiResult,
+      response: finalResponseText,
+      citations: validatedCitations,
       newMemories: Array.isArray(memResult?.savedMemories) ? memResult.savedMemories : [],
       pendingMemories: Array.isArray(memResult?.pendingMemories) ? memResult.pendingMemories : [],
       userMemories,

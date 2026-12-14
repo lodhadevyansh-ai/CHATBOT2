@@ -14,6 +14,7 @@ import { MultiLanguageModal, SUPPORTED_LANGUAGES } from './components/MultiLangu
 import { AnalyticsDashboardModal } from './components/AnalyticsDashboardModal'
 import { GlobalSearchModal } from './components/GlobalSearchModal'
 import { DocumentLibrary } from './components/DocumentLibrary'
+import { CitationList } from './components/CitationList'
 import { socketManager } from './socket'
 import { EditIcon, PaperclipIcon, ImageIcon, PaletteIcon, GlobeIcon, CodeIcon, PromptIcon, MicIcon, SendIcon, StopIcon } from './components/Icons'
 import {
@@ -702,7 +703,7 @@ function FileBadge({ attachment }) {
   );
 }
 
-function ChatMessage({ message, sender, user, attachments, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
+function ChatMessage({ message, sender, user, attachments, citations = [], msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
   const [translateTarget, setTranslateTarget] = useState(selectedLanguage || 'en');
 
   useEffect(() => {
@@ -723,6 +724,9 @@ function ChatMessage({ message, sender, user, attachments, msgId, isStreaming = 
           </div>
         )}
         <FormattedMessage text={message} onOpenLightbox={onOpenLightbox} />
+        {sender === 'robot' && !isStreaming && Array.isArray(citations) && citations.length > 0 && (
+          <CitationList citations={citations} />
+        )}
         {sender === 'robot' && isStreaming && message !== '__loading__' && (
           <span className="streaming-cursor" aria-label="Streaming response">▍</span>
         )}
@@ -962,6 +966,7 @@ function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, s
             sender={chatMessage.sender}
             user={user}
             attachments={chatMessage.attachments}
+            citations={chatMessage.citations}
             isStreaming={Boolean(chatMessage.isStreaming)}
             stopped={Boolean(chatMessage.stopped)}
             onSpeak={onSpeak}
@@ -1579,7 +1584,14 @@ function App() {
               message: m.question,
               attachments: m.attachments || []
             });
-            flattened.push({ id: m.id + '-a', sender: 'robot', message: m.answer });
+            flattened.push({
+              id: m.id + '-a',
+              sender: 'robot',
+              message: m.answer,
+              ...(Array.isArray(m.citations) && m.citations.length > 0
+                ? { citations: m.citations }
+                : {})
+            });
           });
           setChatMessages(flattened);
         }
