@@ -768,3 +768,21 @@ html, body {
 .pending-memory-error {
   color: #ef4444;
 }
+
+/* Phase 3.7: Minimal Document Retrieval Scope Selector */
+.doc-scope-select {
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.14));
+  background: var(--bg-surface, rgba(255, 255, 255, 0.05));
+  color: var(--text-primary, inherit);
+  font-size: 0.78rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.doc-scope-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

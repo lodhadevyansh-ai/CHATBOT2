@@ -1,0 +1,36 @@
+{
+  "name": "document_chunks_vector_index",
+  "collectionName": "documentchunks",
+  "type": "vectorSearch",
+  "definition": {
+    "fields": [
+      {
+        "type": "vector",
+        "path": "embedding",
+        "numDimensions": 1536,
+        "similarity": "cosine"
+      },
+      {
+        "type": "filter",
+        "path": "userId"
+      },
+      {
+        "type": "filter",
+        "path": "documentId"
+      },
+      {
+        "type": "filter",
+        "path": "embeddingProvider"
+      },
+      {
+        "type": "filter",
+        "path": "embeddingModel"
+      }
+    ]
+  },
+  "_notes": {
+    "openai_text_embedding_3_small": "Use numDimensions: 1536 (default above).",
+    "openai_text_embedding_3_large": "Update numDimensions to 3072.",
+    "gemini_text_embedding_004": "Update numDimensions to 768."
+  }
+}

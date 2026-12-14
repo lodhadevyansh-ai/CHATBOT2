@@ -1,10 +1,17 @@
+import mongoose from 'mongoose';
 import Conversation from '../models/Conversation.js';
 
 export const ConversationRepo = {
-  async create(userId, { title = 'New Chat', legacyId } = {}, options = {}) {
+  async create(userId, { title = 'New Chat', legacyId, documentIds = [] } = {}, options = {}) {
+    const validDocIds = Array.isArray(documentIds)
+      ? documentIds
+          .filter((id) => mongoose.Types.ObjectId.isValid(id))
+          .map((id) => new mongoose.Types.ObjectId(String(id)))
+      : [];
     const payload = {
       userId,
       title: String(title || 'New Chat').trim() || 'New Chat',
+      ...(validDocIds.length > 0 ? { documentIds: validDocIds } : {}),
       ...(legacyId ? { legacyId } : {})
     };
     if (options?.session) {
@@ -54,6 +61,40 @@ export const ConversationRepo = {
         $set: { lastMessageAt: new Date() }
       },
       { returnDocument: 'after', ...(options?.session ? { session: options.session } : {}) }
+    ).lean();
+  },
+
+  async attachDocumentsForUser(conversationId, userId, documentIds = []) {
+    if (!conversationId || !userId || !mongoose.Types.ObjectId.isValid(conversationId)) return null;
+    const validIds = Array.isArray(documentIds)
+      ? documentIds
+          .filter((id) => mongoose.Types.ObjectId.isValid(id))
+          .map((id) => new mongoose.Types.ObjectId(String(id)))
+      : [];
+    if (validIds.length === 0) {
+      return this.findByIdForUser(conversationId, userId);
+    }
+    return Conversation.findOneAndUpdate(
+      { _id: conversationId, userId },
+      { $addToSet: { documentIds: { $each: validIds } } },
+      { returnDocument: 'after' }
+    ).lean();
+  },
+
+  async setDocumentsForUser(conversationId, userId, documentIds = []) {
+    if (!conversationId || !userId || !mongoose.Types.ObjectId.isValid(conversationId)) return null;
+    const seen = new Set();
+    const validIds = [];
+    for (const id of Array.isArray(documentIds) ? documentIds : []) {
+      const str = String(id || '').trim();
+      if (!str || seen.has(str) || !mongoose.Types.ObjectId.isValid(str)) continue;
+      seen.add(str);
+      validIds.push(new mongoose.Types.ObjectId(str));
+    }
+    return Conversation.findOneAndUpdate(
+      { _id: conversationId, userId },
+      { $set: { documentIds: validIds } },
+      { returnDocument: 'after' }
     ).lean();
   },
 

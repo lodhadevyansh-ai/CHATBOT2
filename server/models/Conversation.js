@@ -23,6 +23,15 @@ const conversationSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    documentIds: {
+      type: [
+        {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'Document'
+        }
+      ],
+      default: []
+    },
     legacyId: {
       type: String,
       default: undefined

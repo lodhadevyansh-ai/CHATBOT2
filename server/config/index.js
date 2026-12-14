@@ -212,6 +212,52 @@ export function loadConfig(env = process.env) {
     Number.isFinite(rawMinSim) && rawMinSim >= 0 && rawMinSim <= 1 ? rawMinSim : 0.25;
   const memoryTopK = Math.min(20, parsePositiveInt(env.MEMORY_RETRIEVAL_TOP_K, 5, 'MEMORY_RETRIEVAL_TOP_K'));
 
+  // Phase 3.6: Document Vector Search configuration
+  const rawVectorStrategy = (env.VECTOR_SEARCH_STRATEGY || 'auto').trim().toLowerCase();
+  const vectorSearchStrategy =
+    rawVectorStrategy === 'atlas' || rawVectorStrategy === 'local' || rawVectorStrategy === 'auto'
+      ? rawVectorStrategy
+      : 'auto';
+  const isAtlasUri =
+    mongoUri.startsWith('mongodb+srv://') || /\.mongodb\.net(?:[/?]|$)/i.test(mongoUri);
+  const rawAtlasEnabled = (env.ATLAS_VECTOR_SEARCH_ENABLED || '').trim().toLowerCase();
+  const atlasVectorSearchEnabled =
+    rawAtlasEnabled === 'true'
+      ? true
+      : rawAtlasEnabled === 'false'
+        ? false
+        : isAtlasUri;
+  const atlasVectorIndexName =
+    (env.ATLAS_VECTOR_INDEX_NAME || '').trim() || 'document_chunks_vector_index';
+  const maxLocalCandidateChunks = Math.min(
+    20000,
+    parsePositiveInt(env.MAX_LOCAL_CANDIDATE_CHUNKS, 2000, 'MAX_LOCAL_CANDIDATE_CHUNKS')
+  );
+  const rawRagMinSim = Number.parseFloat(env.RAG_MIN_SIMILARITY);
+  const ragMinSimilarity =
+    Number.isFinite(rawRagMinSim) && rawRagMinSim >= 0 && rawRagMinSim <= 1 ? rawRagMinSim : 0.3;
+  const ragTopK = Math.min(20, parsePositiveInt(env.RAG_TOP_K, 5, 'RAG_TOP_K'));
+  const ragMaxContextChars = Math.min(
+    32000,
+    parsePositiveInt(env.RAG_MAX_CONTEXT_CHARS, 6000, 'RAG_MAX_CONTEXT_CHARS')
+  );
+  const ragMaxDocuments = Math.min(
+    50,
+    parsePositiveInt(env.RAG_MAX_DOCUMENTS, 10, 'RAG_MAX_DOCUMENTS')
+  );
+
+  const rag = Object.freeze({
+    vectorSearchStrategy,
+    atlasVectorSearchEnabled,
+    atlasVectorIndexName,
+    maxLocalCandidateChunks,
+    topK: ragTopK,
+    minSimilarity: ragMinSimilarity,
+    maxContextChars: ragMaxContextChars,
+    maxDocuments: ragMaxDocuments,
+    isAtlasUri
+  });
+
   const ai = Object.freeze({
     geminiApiKey,
     openaiApiKey,
@@ -252,7 +298,8 @@ export function loadConfig(env = process.env) {
     uploadLimit,
     rateLimit,
     security,
-    ai
+    ai,
+    rag
   });
 }
 

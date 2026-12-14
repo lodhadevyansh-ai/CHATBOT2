@@ -26,7 +26,7 @@ function formatStatusLabel(status) {
   }
 }
 
-export function DocumentLibrary({ isOpen, onClose, token, onOpenAuth }) {
+export function DocumentLibrary({ isOpen, onClose, token, activeConversationId = null, onOpenAuth }) {
   const [documents, setDocuments] = useState([]);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -104,7 +104,10 @@ export function DocumentLibrary({ isOpen, onClose, token, onOpenAuth }) {
       const formData = new FormData();
       formData.append('file', file, file.name);
 
-      const res = await fetch('/api/documents', {
+      const uploadUrl = activeConversationId
+        ? `/api/documents?conversationId=${encodeURIComponent(activeConversationId)}`
+        : '/api/documents';
+      const res = await fetch(uploadUrl, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`
