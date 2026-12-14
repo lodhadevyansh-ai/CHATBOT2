@@ -10,6 +10,8 @@
     "lint": "eslint .",
     "test": "node tests/run-tests.js",
     "test:memory-eval": "node tests/evaluateMemoryExtraction.js",
+    "test:memory-retrieval-eval": "node tests/evaluateMemoryRetrieval.js",
+    "backfill:memory-embeddings": "node server/scripts/backfillMemoryEmbeddings.js",
     "preview": "vite preview"
   },
   "dependencies": {
