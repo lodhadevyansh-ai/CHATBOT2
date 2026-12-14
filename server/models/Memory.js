@@ -40,6 +40,28 @@ const memorySchema = new mongoose.Schema(
     lastUsedAt: {
       type: Date,
       default: null
+    },
+    // Phase 3.4: Memory embedding vector & metadata (excluded by default from ordinary queries)
+    embedding: {
+      type: [Number],
+      default: undefined,
+      select: false
+    },
+    embeddingModel: {
+      type: String,
+      default: null
+    },
+    embeddingProvider: {
+      type: String,
+      default: null
+    },
+    embeddingUpdatedAt: {
+      type: Date,
+      default: null
+    },
+    embeddingTextHash: {
+      type: String,
+      default: null
     }
   },
   {

@@ -193,11 +193,37 @@ export function loadConfig(env = process.env) {
     passwordResetMaxAttempts: 5
   });
 
+  const rawEmbeddingProvider = (env.EMBEDDING_PROVIDER || '').trim().toLowerCase();
+  const geminiApiKey = normalizeOptionalKey(env.GEMINI_API_KEY || env.GOOGLE_API_KEY);
+  const openaiApiKey = normalizeOptionalKey(env.OPENAI_API_KEY);
+  const embeddingProvider =
+    rawEmbeddingProvider === 'gemini' || rawEmbeddingProvider === 'openai'
+      ? rawEmbeddingProvider
+      : openaiApiKey
+        ? 'openai'
+        : geminiApiKey
+          ? 'gemini'
+          : 'openai';
+  const defaultEmbeddingModel =
+    embeddingProvider === 'gemini' ? 'text-embedding-004' : 'text-embedding-3-small';
+  const embeddingModel = (env.EMBEDDING_MODEL || '').trim() || defaultEmbeddingModel;
+  const rawMinSim = Number.parseFloat(env.MEMORY_MIN_SIMILARITY);
+  const memoryMinSimilarity =
+    Number.isFinite(rawMinSim) && rawMinSim >= 0 && rawMinSim <= 1 ? rawMinSim : 0.25;
+  const memoryTopK = Math.min(20, parsePositiveInt(env.MEMORY_RETRIEVAL_TOP_K, 5, 'MEMORY_RETRIEVAL_TOP_K'));
+
   const ai = Object.freeze({
-    geminiApiKey: normalizeOptionalKey(env.GEMINI_API_KEY || env.GOOGLE_API_KEY),
-    openaiApiKey: normalizeOptionalKey(env.OPENAI_API_KEY),
+    geminiApiKey,
+    openaiApiKey,
     groqApiKey: normalizeOptionalKey(env.GROQ_API_KEY),
     openrouterApiKey: normalizeOptionalKey(env.OPENROUTER_API_KEY || env.COPILOT_API_KEY),
+    embeddings: Object.freeze({
+      provider: embeddingProvider,
+      model: embeddingModel,
+      timeoutMs: parsePositiveInt(env.EMBEDDING_TIMEOUT_MS, 8000, 'EMBEDDING_TIMEOUT_MS'),
+      topK: memoryTopK,
+      minSimilarity: memoryMinSimilarity
+    }),
     models: Object.freeze({
       gemini: MODEL_CONFIG.gemini.models,
       openai: MODEL_CONFIG.openai.defaultModel,

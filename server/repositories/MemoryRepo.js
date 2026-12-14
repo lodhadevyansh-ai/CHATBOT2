@@ -114,6 +114,90 @@ export const MemoryRepo = {
     if (typeof userId !== 'string' || !userId) return 0;
     const res = await Memory.deleteMany({ userId });
     return res.deletedCount;
+  },
+
+  /**
+   * Phase 3.4: Retrieve a bounded set of memories WITH embedding vectors for a single user.
+   * Strictly scoped to userId; never exposes vectors across users.
+   */
+  async listForRetrievalByUser(userId, { limit = 500 } = {}) {
+    if (typeof userId !== 'string' || !userId) return [];
+    const safeLimit = Math.max(1, Math.min(1000, Math.floor(Number(limit) || 500)));
+    return Memory.find({ userId })
+      .select('+embedding')
+      .sort({ updatedAt: -1, _id: -1 })
+      .limit(safeLimit)
+      .lean();
+  },
+
+  /**
+   * Phase 3.4: Persist validated embedding vector & metadata without touching provenance fields.
+   */
+  async setEmbeddingForUser(
+    userId,
+    memoryId,
+    { embedding, embeddingModel, embeddingProvider, embeddingTextHash }
+  ) {
+    if (typeof userId !== 'string' || !userId || !mongoose.Types.ObjectId.isValid(memoryId)) {
+      return null;
+    }
+    return Memory.findOneAndUpdate(
+      { _id: memoryId, userId },
+      {
+        $set: {
+          embedding,
+          embeddingModel,
+          embeddingProvider,
+          embeddingTextHash,
+          embeddingUpdatedAt: new Date()
+        }
+      },
+      { returnDocument: 'after' }
+    ).lean();
+  },
+
+  /**
+   * Phase 3.4: Invalidate stale embedding metadata when memory content changes.
+   */
+  async clearEmbeddingForUser(userId, memoryId) {
+    if (typeof userId !== 'string' || !userId || !mongoose.Types.ObjectId.isValid(memoryId)) {
+      return null;
+    }
+    return Memory.findOneAndUpdate(
+      { _id: memoryId, userId },
+      {
+        $unset: { embedding: 1 },
+        $set: {
+          embeddingModel: null,
+          embeddingProvider: null,
+          embeddingUpdatedAt: null,
+          embeddingTextHash: null
+        }
+      },
+      { returnDocument: 'after' }
+    ).lean();
+  },
+
+  /**
+   * Phase 3.4: Cursor-based batch query for backfill script (avoids loading all memories into RAM).
+   */
+  async findBatchMissingEmbeddings({ embeddingProvider, embeddingModel, batchSize = 20, afterId = null } = {}) {
+    const safeBatch = Math.max(1, Math.min(100, Math.floor(Number(batchSize) || 20)));
+    const filter = {
+      $or: [
+        { embeddingModel: mongoose.trusted({ $ne: embeddingModel }) },
+        { embeddingProvider: mongoose.trusted({ $ne: embeddingProvider }) },
+        { embeddingUpdatedAt: null },
+        { embeddingTextHash: null }
+      ]
+    };
+    if (afterId && mongoose.Types.ObjectId.isValid(afterId)) {
+      filter._id = mongoose.trusted({ $gt: new mongoose.Types.ObjectId(afterId) });
+    }
+    return Memory.find(filter)
+      .sort({ _id: 1 })
+      .limit(safeBatch)
+      .lean();
   }
 };
 

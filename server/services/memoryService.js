@@ -4,6 +4,13 @@ import { isMongoConnected } from '../db/mongo.js';
 import { config } from '../config/index.js';
 import { jsonReadFallback } from '../db/jsonFallback.js';
 import { extractStructuredMemories } from '../ai/memoryExtractor.js';
+import {
+  embeddingService,
+  buildMemoryEmbeddingText,
+  hashEmbeddingText,
+  validateVector,
+  cosineSimilarity
+} from './embeddingService.js';
 
 export const MEMORY_PAGINATION_DEFAULTS = Object.freeze({
   defaultPage: 1,
@@ -11,8 +18,16 @@ export const MEMORY_PAGINATION_DEFAULTS = Object.freeze({
   maxLimit: 50
 });
 
+export const MEMORY_RETRIEVAL_DEFAULTS = Object.freeze({
+  topK: config.ai.embeddings.topK,
+  maxTopK: 20,
+  minSimilarity: config.ai.embeddings.minSimilarity,
+  fallbackLimit: 3
+});
+
 function formatMemoryDoc(d, storage = 'MongoDB') {
   if (!d) return null;
+  // Raw `embedding` vectors and `embeddingTextHash` are NEVER exposed in API responses
   return {
     id: d._id ? d._id.toString() : d.id,
     userId: d.userId,
@@ -109,15 +124,201 @@ export async function getUserMemoriesPaginated(
 }
 
 /**
+ * Generates and stores a validated embedding for a persisted memory record.
+ * Non-fatal: never deletes or corrupts the saved memory if the embedding provider fails.
+ * Skips redundant regeneration when canonical text hash + provider + model are already up to date.
+ */
+export async function syncMemoryEmbedding(userId, memoryDoc, { embedSvc = embeddingService, signal = null } = {}) {
+  if (!userId || !memoryDoc || !isMongoConnected()) return { updated: false, skipped: true };
+  const memId = memoryDoc._id ? memoryDoc._id.toString() : memoryDoc.id;
+  if (!memId) return { updated: false, skipped: true };
+
+  const text = buildMemoryEmbeddingText(memoryDoc);
+  if (!text) return { updated: false, skipped: true };
+  const nextHash = hashEmbeddingText(text);
+
+  const alreadyCurrent =
+    memoryDoc.embeddingTextHash === nextHash &&
+    memoryDoc.embeddingProvider === embedSvc.provider &&
+    memoryDoc.embeddingModel === embedSvc.model &&
+    Boolean(memoryDoc.embeddingUpdatedAt);
+
+  if (alreadyCurrent) {
+    return { updated: false, skipped: true, reason: 'unchanged' };
+  }
+
+  if (typeof embedSvc.isConfigured === 'function' && !embedSvc.isConfigured()) {
+    return { updated: false, skipped: true, reason: 'not_configured' };
+  }
+
+  try {
+    const emb = await embedSvc.embedMemory(text, { signal });
+    await MemoryRepo.setEmbeddingForUser(String(userId), memId, {
+      embedding: emb.vector,
+      embeddingModel: emb.model,
+      embeddingProvider: emb.provider,
+      embeddingTextHash: nextHash
+    });
+    return { updated: true, skipped: false, provider: emb.provider, model: emb.model };
+  } catch (err) {
+    console.warn(`[Memory Embedding] Failed to generate embedding (${err?.code || 'ERROR'}).`);
+    return { updated: false, skipped: false, errorCode: err?.code || 'EMBEDDING_ERROR' };
+  }
+}
+
+/**
+ * Pure relevance ranker over a user's candidate memories using cosine similarity.
+ * Excludes missing/invalid/zero-norm vectors and vectors from incompatible provider/model/dimensions.
+ * Deterministic tie-breaking: score DESC -> updatedAt DESC -> id DESC.
+ */
+export function rankMemoriesBySimilarity(
+  memories = [],
+  queryEmbedding,
+  {
+    topK = MEMORY_RETRIEVAL_DEFAULTS.topK,
+    minSimilarity = MEMORY_RETRIEVAL_DEFAULTS.minSimilarity
+  } = {}
+) {
+  if (!Array.isArray(memories) || memories.length === 0) return [];
+  if (!queryEmbedding || !validateVector(queryEmbedding.vector).valid) return [];
+
+  const safeTopK = Math.max(1, Math.min(MEMORY_RETRIEVAL_DEFAULTS.maxTopK, Math.floor(Number(topK) || 5)));
+  const safeMinSim = typeof minSimilarity === 'number' && Number.isFinite(minSimilarity) ? minSimilarity : 0;
+  const targetDims = queryEmbedding.vector.length;
+
+  const scored = [];
+  for (const mem of memories) {
+    if (!mem || !Array.isArray(mem.embedding)) continue;
+    // Strict model & provider compatibility check
+    if (queryEmbedding.provider && mem.embeddingProvider !== queryEmbedding.provider) continue;
+    if (queryEmbedding.model && mem.embeddingModel !== queryEmbedding.model) continue;
+
+    const vecCheck = validateVector(mem.embedding, targetDims);
+    if (!vecCheck.valid) continue;
+
+    const score = cosineSimilarity(queryEmbedding.vector, mem.embedding);
+    if (score === null || score < safeMinSim) continue;
+
+    scored.push({
+      memory: formatMemoryDoc(mem, 'MongoDB'),
+      score,
+      updatedAtMs: mem.updatedAt ? new Date(mem.updatedAt).getTime() : 0,
+      sortId: String(mem._id || mem.id || '')
+    });
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.updatedAtMs !== a.updatedAtMs) return b.updatedAtMs - a.updatedAtMs;
+    return b.sortId.localeCompare(a.sortId);
+  });
+
+  return scored.slice(0, safeTopK).map((entry) => ({
+    memory: entry.memory,
+    score: entry.score
+  }));
+}
+
+/**
+ * Phase 3.4: Semantic top-k relevance-ranked memory retrieval scoped strictly to userId.
+ * On embedding/provider failure, uses a tightly bounded fallback (never injects all stored memories).
+ */
+export async function retrieveRelevantMemories(
+  userId,
+  query,
+  {
+    topK = MEMORY_RETRIEVAL_DEFAULTS.topK,
+    minSimilarity = MEMORY_RETRIEVAL_DEFAULTS.minSimilarity,
+    fallbackLimit = MEMORY_RETRIEVAL_DEFAULTS.fallbackLimit,
+    embedSvc = embeddingService,
+    signal = null
+  } = {}
+) {
+  const safeTopK = Math.max(1, Math.min(MEMORY_RETRIEVAL_DEFAULTS.maxTopK, Math.floor(Number(topK) || 5)));
+  const parsedFallback = Number(fallbackLimit);
+  const safeFallback = Math.max(0, Math.min(safeTopK, Math.floor(Number.isFinite(parsedFallback) ? parsedFallback : 3)));
+
+  if (!userId || !isMongoConnected()) {
+    return { memories: [], scored: [], fallbackUsed: false, fallbackReason: 'no_user_or_db' };
+  }
+
+  const uid = String(userId);
+  const userDocs = await MemoryRepo.listForRetrievalByUser(uid);
+  if (userDocs.length === 0) {
+    return { memories: [], scored: [], fallbackUsed: false, fallbackReason: 'empty_memories' };
+  }
+
+  const buildBoundedFallback = (reason) => {
+    const limited = safeFallback > 0 ? userDocs.slice(0, safeFallback).map((d) => formatMemoryDoc(d, 'MongoDB')) : [];
+    return {
+      memories: limited,
+      scored: [],
+      fallbackUsed: true,
+      fallbackReason: reason
+    };
+  };
+
+  if (typeof query !== 'string' || !query.trim()) {
+    return buildBoundedFallback('empty_query');
+  }
+
+  if (typeof embedSvc.isConfigured === 'function' && !embedSvc.isConfigured()) {
+    return buildBoundedFallback('embedding_provider_not_configured');
+  }
+
+  // Check if any user memory has a compatible embedding before paying for a query embedding call
+  const hasCompatibleVectors = userDocs.some(
+    (d) =>
+      Array.isArray(d.embedding) &&
+      d.embedding.length > 0 &&
+      d.embeddingProvider === embedSvc.provider &&
+      d.embeddingModel === embedSvc.model
+  );
+
+  if (!hasCompatibleVectors) {
+    return buildBoundedFallback('no_compatible_embeddings');
+  }
+
+  try {
+    const queryEmb = await embedSvc.embedQuery(query, { signal });
+    const ranked = rankMemoriesBySimilarity(userDocs, queryEmb, {
+      topK: safeTopK,
+      minSimilarity
+    });
+    return {
+      memories: ranked.map((r) => r.memory),
+      scored: ranked,
+      fallbackUsed: false,
+      fallbackReason: null
+    };
+  } catch (err) {
+    console.warn(`[Memory Retrieval] Semantic retrieval fallback (${err?.code || 'ERROR'}).`);
+    return buildBoundedFallback(err?.code || 'EMBEDDING_ERROR');
+  }
+}
+
+/**
  * Update an existing memory's editable fields (value and/or category) for the authenticated owner.
  * Preserves protected fields (_id, userId, key, createdAt, source, confidence, lastUsedAt).
+ * Invalidates and regenerates embedding only when canonical embedding text actually changes.
  */
-export async function updateMemory(userId, memoryId, { value, category } = {}) {
+export async function updateMemory(userId, memoryId, { value, category } = {}, { embedSvc = embeddingService } = {}) {
   if (!userId || !memoryId) return null;
   if (!isMongoConnected()) {
     throw new Error('Database unavailable: cannot update memory.');
   }
   const updated = await MemoryRepo.updateByIdForUser(String(userId), memoryId, { value, category });
+  if (!updated) return null;
+
+  const nextHash = hashEmbeddingText(buildMemoryEmbeddingText(updated));
+  if (updated.embeddingTextHash !== nextHash) {
+    // Invalidate stale vector immediately so it can never be matched during retrieval
+    await MemoryRepo.clearEmbeddingForUser(String(userId), updated._id.toString()).catch(() => {});
+    updated.embeddingTextHash = null;
+    updated.embeddingUpdatedAt = null;
+    await syncMemoryEmbedding(userId, updated, { embedSvc });
+  }
+
   return formatMemoryDoc(updated, 'MongoDB');
 }
 
@@ -142,7 +343,7 @@ export async function saveMemory(
   value,
   rawText = '',
   category = 'fact',
-  { source = 'extracted', confidence = 1 } = {}
+  { source = 'extracted', confidence = 1, embedSvc = embeddingService, skipEmbedding = false } = {}
 ) {
   if (!userId || !key || !value) return null;
 
@@ -161,6 +362,16 @@ export async function saveMemory(
     source,
     confidence
   });
+
+  if (savedDoc && !skipEmbedding) {
+    const nextHash = hashEmbeddingText(buildMemoryEmbeddingText(savedDoc));
+    if (savedDoc.embeddingTextHash && savedDoc.embeddingTextHash !== nextHash) {
+      await MemoryRepo.clearEmbeddingForUser(String(userId), savedDoc._id.toString()).catch(() => {});
+      savedDoc.embeddingTextHash = null;
+      savedDoc.embeddingUpdatedAt = null;
+    }
+    await syncMemoryEmbedding(userId, savedDoc, { embedSvc });
+  }
 
   return formatMemoryDoc(savedDoc, 'MongoDB');
 }

@@ -1,6 +1,11 @@
 import { executeToolIfMatched } from './toolsService.js';
 import { parseAttachment } from './fileParserService.js';
-import { extractMemoriesWithPipeline, getUserMemories, markMemoriesUsed } from './memoryService.js';
+import {
+  extractMemoriesWithPipeline,
+  getUserMemories,
+  retrieveRelevantMemories,
+  markMemoriesUsed
+} from './memoryService.js';
 import { getLanguageSystemInstruction } from './translationService.js';
 import { modelRouter } from '../ai/modelRouter.js';
 import { buildContext } from '../ai/contextBuilder.js';
@@ -349,15 +354,24 @@ export function generateAIResponse(
       }
     }
 
-    // 2. Parallel memory fetching and attachment parsing
-    const [userMemories, parsedAttachments] = await Promise.all([
-      getUserMemories(userId).catch(() => []),
+    // 2. Parallel relevance-ranked top-k memory retrieval and attachment parsing (Phase 3.4)
+    const [retrievalResult, parsedAttachments] = await Promise.all([
+      userId
+        ? retrieveRelevantMemories(userId, prompt, { signal }).catch(() => ({
+            memories: [],
+            scored: [],
+            fallbackUsed: true,
+            fallbackReason: 'retrieval_error'
+          }))
+        : Promise.resolve({ memories: [], scored: [], fallbackUsed: false, fallbackReason: 'guest' }),
       Array.isArray(attachments) && attachments.length > 0
         ? Promise.all(attachments.map(att => parseAttachment(att)))
         : Promise.resolve([])
     ]);
 
-    // Update lastUsedAt in a single batched write ONLY when memories are actually used in chat context
+    const userMemories = Array.isArray(retrievalResult?.memories) ? retrievalResult.memories : [];
+
+    // Update lastUsedAt in a single batched write ONLY for memories actually selected for chat context
     if (userId && userMemories.length > 0) {
       markMemoriesUsed(userId, userMemories).catch(() => {});
     }
