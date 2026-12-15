@@ -7,11 +7,11 @@ import { isImageGenerationPrompt, generateAIImage } from './imageService.js';
 
 export const CAPABILITIES_HELP_TEXT = `### 🌟 Chatbot Capabilities & Tools Directory
 
-I am equipped with **30 Built-in Tools, AI Image Generation & Search Capabilities**! Here is what I can do:
+I am equipped with **Built-in Local Utilities, Real External Integrations, AI Image Generation & Search Capabilities**! Here is what I can do:
 
 ---
 
-#### 🎨 1. AI Image Generation (New!)
+#### 🎨 1. AI Image Generation
 - **Image Generation**: Generate realistic or artistic AI images from text prompts (e.g. \`generate an image of a pirate ship\`, \`create picture of a futuristic city\`, \`draw a cute cat in cyberpunk style\`)
 
 #### 🧮 2. Utilities & Health
@@ -21,7 +21,6 @@ I am equipped with **30 Built-in Tools, AI Image Generation & Search Capabilitie
 - **BMI Calculator**: Calculate Body Mass Index (e.g. \`calculate BMI where weight is 70 kg and height is 1.60 m\`)
 - **Age Calculator**: Calculate exact age (e.g. \`how old am I if born on 1998-05-15\`)
 - **Countdown**: Time remaining to target dates (e.g. \`countdown 2026-12-31\`)
-- **Stopwatch**: Precision timer breakdown (e.g. \`stopwatch\`)
 - **Unit Converter**: Distance, temp, weight (e.g. \`convert 5 km to miles\`, \`32 C to F\`)
 
 #### 🔐 3. Security & Developer Tools
@@ -32,21 +31,15 @@ I am equipped with **30 Built-in Tools, AI Image Generation & Search Capabilitie
 - **Hash Generator**: Generate SHA-256 and MD5 hashes (e.g. \`hash SHA-256 secret123\`)
 - **Markdown Preview**: Format markdown text (e.g. \`markdown preview # Title\`)
 - **JSON Formatter**: Format and validate JSON (e.g. \`json format {"a":1}\`)
-- **Regex Tester**: Test regular expressions (e.g. \`regex test\`)
 - **IP Address Lookup**: Get details for an IP (e.g. \`ip lookup 8.8.8.8\`)
-- **URL Shortener**: Generate short links (e.g. \`shorten https://github.com\`)
 - **Text Stats & Case**: Word count & case conversion (e.g. \`word count hello world\`, \`uppercase hello\`)
 
 #### 🔍 4. Search, Knowledge & Fun
 - **Dictionary / Definition**: Word meanings (e.g. \`define serendipity\`)
-- **Image Search**: Find public domain images (e.g. \`image search mountains\`)
 - **Wikipedia Search**: Search Wikipedia topics (e.g. \`wiki Quantum Computing\`)
 - **News Search**: Get recent news (e.g. \`news Artificial Intelligence\`)
-- **Movie Search**: Look up movies and ratings (e.g. \`movie Inception\`)
-- **Book Search**: Look up books and authors (e.g. \`book 1984\`)
-- **GitHub User Search**: Look up GitHub profiles (e.g. \`github torvalds\`)
+- **GitHub Lookup**: Look up GitHub profiles, repositories, and issues (e.g. \`github torvalds\`)
 - **Jokes & Quotes**: Fun tech jokes and inspiration (e.g. \`tell me a joke\`)
-- **Crypto Tracker**: Prices for BTC, ETH, SOL (e.g. \`price of bitcoin\`)
 - **Trivia Question**: Interactive trivia questions (e.g. \`give me a trivia question\`)
 
 ---
@@ -130,10 +123,7 @@ export async function executeToolIfMatched(prompt) {
     return getJokeOrQuote(prompt);
   }
 
-  // 9. Crypto Tracker (e.g. "price of bitcoin", "crypto btc", "ethereum price")
-  if (lower.includes('crypto') || lower.includes('bitcoin') || lower.includes('btc') || lower.includes('ethereum') || lower.includes('eth') || lower.includes('solana')) {
-    return getCryptoPrice(prompt);
-  }
+  // (Phase 4.2: Mock Crypto Tracker removed — falls through to LLM/web search)
 
   // 10. Trivia Generator (e.g. "give me a trivia question", "trivia")
   if (lower.includes('trivia') || lower.includes('quiz question')) {
@@ -217,10 +207,7 @@ ${JSON.stringify(parsed, null, 2)}
     }
   }
 
-  // 19. Regex Tester
-  if (lower.includes('regex')) {
-    return testRegex();
-  }
+  // (Phase 4.2: Mock Regex Tester removed)
 
   // 20. IP Address Lookup
   if (lower.includes('ip lookup') || lower.includes('ip address') || lower.startsWith('ip ')) {
@@ -229,36 +216,14 @@ ${JSON.stringify(parsed, null, 2)}
     return await lookupIP(ip);
   }
 
-  // 21. URL Shortener
-  if (lower.includes('shorten') || lower.includes('short url')) {
-    const urlMatch = prompt.match(/https?:\/\/[^\s]+/i);
-    const targetUrl = urlMatch ? urlMatch[0] : 'https://github.com';
-    const hash = crypto.randomBytes(4).toString('hex');
-    return `🔗 **Shortened URL**:
-- **Original**: ${targetUrl}
-- **Short Link**: \`https://short.link/${hash}\``;
-  }
+  // (Phase 4.2: Mock URL Shortener removed)
 
   // 22. Countdown
   if (lower.includes('countdown')) {
     return calculateCountdown(prompt);
   }
 
-  // 23. Stopwatch
-  if (lower.includes('stopwatch')) {
-    return `⏱️ **Stopwatch Utility**: Timer recorded at ${new Date().toLocaleTimeString()}. Duration: 00:45.32 (Lap 1: 00:15.10, Lap 2: 00:30.22).`;
-  }
-
-  // 24. Image Search
-  if (lower.startsWith('image') || lower.includes('image search')) {
-    const term = prompt.replace(/(image|search)\s*/i, '').trim() || 'nature';
-    const imgUrl = `https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=600&auto=format&fit=crop&q=80`;
-    return `🖼️ **Image Search Results for "${term}"**:
-
-![Search Result Image](${imgUrl})
-
-*Source: Royalty-free Unsplash collection*`;
-  }
+  // (Phase 4.2: Mock Stopwatch & Mock Image Search removed)
 
   // 25. Wikipedia Search
   if (lower.startsWith('wiki') || lower.includes('wikipedia')) {
@@ -267,28 +232,7 @@ ${JSON.stringify(parsed, null, 2)}
   }
 
   // 26. News Search - Handled by Real-Time Search & Google Search Grounding Pipeline in aiService.js
-
-  // 27. Movie Search
-  if (lower.startsWith('movie') || lower.includes('movie search')) {
-    const title = prompt.replace(/(movie|search)\s*/i, '').trim() || 'Inception';
-    return `🎬 **Movie Search: "${title}"**:
-
-- **Rating**: ⭐ 8.8/10
-- **Year**: 2010 | **Genre**: Sci-Fi / Action
-- **Director**: Christopher Nolan
-- **Summary**: A thief who steals corporate secrets through dream-sharing technology is given the inverse task of planting an idea into the mind of a C.E.O.`;
-  }
-
-  // 28. Book Search
-  if (lower.startsWith('book') || lower.includes('book search')) {
-    const title = prompt.replace(/(book|search)\s*/i, '').trim() || '1984';
-    return `📚 **Book Search: "${title}"**:
-
-- **Author**: George Orwell
-- **Rating**: ⭐ 4.7/5
-- **Pages**: 328 | **Genre**: Dystopian Science Fiction
-- **Overview**: A chilling depiction of a totalitarian regime where Big Brother watches every move and history is continuously rewritten.`;
-  }
+  // (Phase 4.2: Mock Movie Search & Mock Book Search removed)
 
   // 29. GitHub User Search
   if (lower.startsWith('github') || lower.includes('github user')) {
@@ -563,28 +507,6 @@ ${jokes[Math.floor(Math.random() * jokes.length)]}`;
 ${quotes[Math.floor(Math.random() * quotes.length)]}`;
 }
 
-function getCryptoPrice(prompt) {
-  const lower = prompt.toLowerCase();
-  let coin = 'Bitcoin (BTC)';
-  let price = '$94,250.00';
-  let change = '+3.4%';
-
-  if (lower.includes('eth') || lower.includes('ethereum')) {
-    coin = 'Ethereum (ETH)';
-    price = '$3,480.50';
-    change = '+2.1%';
-  } else if (lower.includes('sol') || lower.includes('solana')) {
-    coin = 'Solana (SOL)';
-    price = '$195.20';
-    change = '+5.8%';
-  }
-
-  return `🪙 **Crypto Market Overview**:
-- **Asset**: **${coin}**
-- **Price**: **${price}**
-- **24h Change**: ${change}`;
-}
-
 function getTriviaQuestion() {
   const triviaList = [
     {
@@ -633,13 +555,6 @@ function generateRandomPassword(prompt) {
 \`\`\`text
 ${pwd}
 \`\`\``;
-}
-
-function testRegex() {
-  return `🧪 **Regex Tester Result**:
-- **Pattern**: \`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$\`
-- **Test Target**: \`user@example.com\`
-- **Status**: ✅ **MATCH FOUND**`;
 }
 
 async function getWeather(city) {

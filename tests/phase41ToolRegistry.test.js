@@ -74,9 +74,9 @@ describe('Phase 4.1: Centralized Tool Registry & Real Tool Integrations', () => 
   // 1. Registry, Schema Validation, Permissions, Timeouts & Secret Redaction
   // =========================================================================
   describe('Registry, Validation, Permissions & Timeouts', () => {
-    it('registers all 7 real tools with unique names, valid schemas, timeouts, scopes, and provider adapters', () => {
+    it('registers all real & local utility tools with unique names, valid schemas, timeouts, scopes, and provider adapters', () => {
       const names = toolRegistry.listNames().sort();
-      assert.deepEqual(names, [
+      for (const requiredTool of [
         'calculate',
         'convert_currency',
         'get_weather',
@@ -84,7 +84,9 @@ describe('Phase 4.1: Centralized Tool Registry & Real Tool Integrations', () => 
         'retrieve_documents',
         'search_wikipedia',
         'web_search'
-      ]);
+      ]) {
+        assert.ok(names.includes(requiredTool), `Missing expected Phase 4.1 tool "${requiredTool}"`);
+      }
 
       for (const tool of toolRegistry.list()) {
         assert.ok(tool.description.length > 10);
@@ -95,14 +97,15 @@ describe('Phase 4.1: Centralized Tool Registry & Real Tool Integrations', () => 
       }
 
       // Provider-neutral & provider-specific schema conversions
+      const totalTools = toolRegistry.list().length;
       const openAITools = toolRegistry.toOpenAITools({ isGuest: true });
-      assert.equal(openAITools.length, 6); // guests exclude retrieve_documents
+      assert.equal(openAITools.length, totalTools - 1); // guests exclude retrieve_documents
       assert.equal(openAITools[0].type, 'function');
       assert.ok(openAITools[0].function.parameters);
 
       const geminiTools = toolRegistry.toGeminiToolDeclarations({ isGuest: true });
       assert.equal(geminiTools.length, 1);
-      assert.equal(geminiTools[0].functionDeclarations.length, 6);
+      assert.equal(geminiTools[0].functionDeclarations.length, totalTools - 1);
 
       // Duplicate tool registration rejected
       assert.throws(() => createToolRegistry([toolRegistry.get('calculate'), toolRegistry.get('calculate')]), /Duplicate tool name/);
