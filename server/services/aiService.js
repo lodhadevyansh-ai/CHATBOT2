@@ -10,6 +10,7 @@ import { getLanguageSystemInstruction } from './translationService.js';
 import { modelRouter } from '../ai/modelRouter.js';
 import { runToolCallingLoop } from '../ai/toolCallLoop.js';
 import { toolRegistry } from '../tools/registry.js';
+import { agentProfileRegistry, GENERAL_PROFILE_ID } from '../agents/profiles/index.js';
 import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWebSearchResults as searchServiceFetchWebResults } from '../ai/searchService.js';
 import { getOfflineCodeAnalysis } from './offlineCodeAnalysis.js';
@@ -31,6 +32,7 @@ async function routeWithContext({
   citationRegistry = null,
   images = [],
   memories = [],
+  profileInstructions = '',
   languageInstruction = '',
   searchContext = '',
   isSearchGrounded = false,
@@ -40,6 +42,7 @@ async function routeWithContext({
   toolContext = null,
   executionId = undefined,
   executionLimits = null,
+  profileAllowList = null,
   requestedAllowList = null,
   onExecutionEvent = null,
   stream = false,
@@ -56,6 +59,7 @@ async function routeWithContext({
     maxRetrievedContextChars: config.rag.maxContextChars,
     searchContext,
     isSearchGrounded,
+    profileInstructions,
     languageInstruction
   });
 
@@ -76,6 +80,7 @@ async function routeWithContext({
       estimatedTokens: ctx.meta.estimatedTokens,
       executionId,
       executionLimits,
+      profileAllowList,
       requestedAllowList,
       onEvent: onExecutionEvent
     });
@@ -349,9 +354,18 @@ export function generateAIResponse(
     executionId = undefined,
     guestId = null,
     executionLimits = null,
+    agentProfile = null,
     requestedAllowList = null,
     onExecutionEvent = null
   } = options || {};
+  const resolvedProfileEntry =
+    agentProfile && typeof agentProfile === 'object' && agentProfile.id
+      ? { ok: true, profileId: agentProfile.id, profile: agentProfile }
+      : agentProfileRegistry.resolve(agentProfile);
+  const activeProfile = resolvedProfileEntry.ok ? resolvedProfileEntry.profile : null;
+  const activeProfileId = resolvedProfileEntry.ok ? resolvedProfileEntry.profileId : GENERAL_PROFILE_ID;
+  const profileInstructions = activeProfile?.systemInstructions || '';
+  const profileAllowList = activeProfile ? [...activeProfile.allowedTools] : null;
   let streamedAnyChunk = false;
   const wrappedOnToken = typeof onToken === 'function'
     ? (delta) => {
@@ -513,6 +527,7 @@ export function generateAIResponse(
             citationRegistry,
             images: imageParts,
             memories: userMemories,
+            profileInstructions,
             languageInstruction: langInstruction,
             isSearchGrounded: true,
             requiresSearch: true,
@@ -570,6 +585,7 @@ export function generateAIResponse(
               citationRegistry,
               images: imageParts,
               memories: userMemories,
+              profileInstructions,
               languageInstruction: langInstruction,
               searchContext: formattedContext,
               isSearchGrounded: true,
@@ -611,6 +627,7 @@ export function generateAIResponse(
           citationRegistry,
           images: imageParts,
           memories: userMemories,
+          profileInstructions,
           languageInstruction: langInstruction,
           isSearchGrounded: false,
           enableToolLoop: true,
@@ -622,6 +639,7 @@ export function generateAIResponse(
           },
           executionId,
           executionLimits,
+          profileAllowList,
           requestedAllowList,
           onExecutionEvent,
           stream,
@@ -635,6 +653,7 @@ export function generateAIResponse(
           usage: genRes.usage || null,
           fallbackFrom: genRes.fallbackFrom ?? null,
           streamed: Boolean(genRes.streamed),
+          agentProfile: activeProfileId,
           executionId: genRes.executionId || executionId || null,
           executionStatus: genRes.executionStatus || 'completed',
           terminationReason: genRes.terminationReason || null,

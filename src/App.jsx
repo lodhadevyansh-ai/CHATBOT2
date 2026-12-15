@@ -21,6 +21,13 @@ import {
   applyExecutionProgressToMessages,
   cancelActiveExecutionRequest
 } from './utils/toolTraceState'
+import {
+  DEFAULT_AGENT_PROFILE_ID,
+  DEFAULT_AGENT_PROFILES,
+  normalizeAgentProfileId,
+  getAgentProfileBadge,
+  fetchAgentProfiles
+} from './utils/agentProfiles'
 import { EditIcon, PaperclipIcon, ImageIcon, PaletteIcon, GlobeIcon, CodeIcon, PromptIcon, MicIcon, SendIcon, StopIcon } from './components/Icons'
 import {
   streamChatResponse,
@@ -52,7 +59,10 @@ function ChatInput({
   isAuthenticated = false,
   hasActiveConversation = false,
   documentScope = 'global',
-  onChangeDocumentScope
+  onChangeDocumentScope,
+  agentProfile = DEFAULT_AGENT_PROFILE_ID,
+  agentProfiles = DEFAULT_AGENT_PROFILES,
+  onChangeAgentProfile
 }) {
   const [inputText, setInputText] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -377,6 +387,23 @@ function ChatInput({
         >
           <MicIcon size={18} />
         </button>
+
+        {onChangeAgentProfile && (
+          <select
+            className="doc-scope-select agent-profile-select"
+            value={normalizeAgentProfileId(agentProfile, agentProfiles)}
+            onChange={(e) => onChangeAgentProfile(e.target.value)}
+            aria-label="Assistant profile"
+            title="Choose a specialized assistant profile"
+            disabled={isLoading}
+          >
+            {(Array.isArray(agentProfiles) && agentProfiles.length > 0 ? agentProfiles : DEFAULT_AGENT_PROFILES).map((p) => (
+              <option key={p.id} value={p.id} title={p.description}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        )}
 
         {isAuthenticated && onChangeDocumentScope && (
           <select
@@ -708,7 +735,7 @@ function FileBadge({ attachment }) {
   );
 }
 
-function ChatMessage({ message, sender, user, attachments, citations = [], toolTrace = [], executionStatus = null, terminationReason = null, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
+function ChatMessage({ message, sender, user, attachments, citations = [], toolTrace = [], executionStatus = null, terminationReason = null, agentProfile = null, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
   const [translateTarget, setTranslateTarget] = useState(selectedLanguage || 'en');
 
   useEffect(() => {
@@ -716,11 +743,17 @@ function ChatMessage({ message, sender, user, attachments, citations = [], toolT
   }, [selectedLanguage]);
 
   const targetLangObj = SUPPORTED_LANGUAGES.find((l) => l.code === translateTarget) || SUPPORTED_LANGUAGES[0];
+  const profileBadge = sender === 'robot' ? getAgentProfileBadge(agentProfile) : null;
 
   return (
     <div className={sender === 'user' ? 'chat-message-user' : 'chat-message-robot'}>
       {sender === 'robot' && (<img src={RobotProfileImage} className="chat-message-profile" alt="Robot Profile" />)}
       <div className="chat-message-text">
+        {profileBadge && (
+          <div className="agent-profile-badge" aria-label={`Assistant profile: ${profileBadge.label}`}>
+            {profileBadge.label}
+          </div>
+        )}
         {Array.isArray(attachments) && attachments.length > 0 && (
           <div className="message-attachments-container">
             {attachments.map((att, i) => (
@@ -985,6 +1018,7 @@ function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, s
             toolTrace={chatMessage.toolTrace}
             executionStatus={chatMessage.executionStatus}
             terminationReason={chatMessage.terminationReason}
+            agentProfile={chatMessage.agentProfile}
             isStreaming={Boolean(chatMessage.isStreaming)}
             stopped={Boolean(chatMessage.stopped)}
             onSpeak={onSpeak}
@@ -1064,6 +1098,21 @@ function App() {
     const saved = localStorage.getItem('chatbot_doc_scope');
     return saved === 'global' || saved === 'conversation' || saved === 'none' ? saved : 'global';
   });
+  const [agentProfiles, setAgentProfiles] = useState(DEFAULT_AGENT_PROFILES);
+  const [agentProfile, setAgentProfile] = useState(() =>
+    normalizeAgentProfileId(localStorage.getItem('chatbot_agent_profile'))
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchAgentProfiles({ token, signal: controller.signal }).then((list) => {
+      if (!controller.signal.aborted && Array.isArray(list) && list.length > 0) {
+        setAgentProfiles(list);
+        setAgentProfile((prev) => normalizeAgentProfileId(prev, list));
+      }
+    });
+    return () => controller.abort();
+  }, [token]);
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
 
   const [isBottom, setIsBottom] = useState(false);
@@ -1623,7 +1672,8 @@ function App() {
                 ? { toolTrace: m.toolTrace }
                 : {}),
               ...(m.executionStatus ? { executionStatus: m.executionStatus } : {}),
-              ...(m.terminationReason ? { terminationReason: m.terminationReason } : {})
+              ...(m.terminationReason ? { terminationReason: m.terminationReason } : {}),
+              ...(m.agentProfile ? { agentProfile: m.agentProfile } : {})
             });
           });
           setChatMessages(flattened);
@@ -1794,6 +1844,7 @@ function App() {
       attachments,
       ...modelPayload,
       targetLanguage: selectedLanguage,
+      agentProfile: normalizeAgentProfileId(agentProfile, agentProfiles),
       idempotencyKey: executionId,
       ...(token ? { documentScope: effectiveDocScope } : {}),
       ...(token && activeConvId ? { conversationId: activeConvId } : {})
@@ -2249,6 +2300,13 @@ function App() {
                 setDocumentScope(nextScope);
                 localStorage.setItem('chatbot_doc_scope', nextScope);
               }}
+              agentProfile={agentProfile}
+              agentProfiles={agentProfiles}
+              onChangeAgentProfile={(nextProfile) => {
+                const normalized = normalizeAgentProfileId(nextProfile, agentProfiles);
+                setAgentProfile(normalized);
+                localStorage.setItem('chatbot_agent_profile', normalized);
+              }}
             />
           )}
 
@@ -2290,6 +2348,13 @@ function App() {
               onChangeDocumentScope={(nextScope) => {
                 setDocumentScope(nextScope);
                 localStorage.setItem('chatbot_doc_scope', nextScope);
+              }}
+              agentProfile={agentProfile}
+              agentProfiles={agentProfiles}
+              onChangeAgentProfile={(nextProfile) => {
+                const normalized = normalizeAgentProfileId(nextProfile, agentProfiles);
+                setAgentProfile(normalized);
+                localStorage.setItem('chatbot_agent_profile', normalized);
               }}
             />
           )}

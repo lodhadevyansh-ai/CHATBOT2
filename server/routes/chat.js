@@ -7,6 +7,7 @@ import { jsonReadFallback } from '../db/jsonFallback.js';
 import { ConversationRepo, MessageRepo, AttachmentRepo, ToolExecutionLogRepo } from '../repositories/index.js';
 import { activeExecutions } from '../agents/activeExecutions.js';
 import { buildExecutionOwnerKey } from '../agents/executionContext.js';
+import { agentProfileRegistry, GENERAL_PROFILE_ID } from '../agents/profiles/index.js';
 import Document from '../models/Document.js';
 import { normalizeDocumentScope } from '../rag/chatRetrievalService.js';
 import { requireAuth } from '../middleware/requireAuth.js';
@@ -105,7 +106,10 @@ function buildQAPairs(messages = [], attachmentMap = new Map()) {
           ? { toolTrace: next.toolTrace }
           : {}),
         ...(hasAnswer && next.executionStatus ? { executionStatus: next.executionStatus } : {}),
-        ...(hasAnswer && next.terminationReason ? { terminationReason: next.terminationReason } : {})
+        ...(hasAnswer && next.terminationReason ? { terminationReason: next.terminationReason } : {}),
+        ...(hasAnswer && next.agentProfile && agentProfileRegistry.has(next.agentProfile)
+          ? { agentProfile: next.agentProfile }
+          : {})
       });
       if (hasAnswer) i += 1;
     } else if (m.role === 'assistant') {
@@ -309,7 +313,8 @@ router.post(
     language: { type: 'string', maxLength: 32 },
     documentScope: { type: 'string', maxLength: 32 },
     documentIds: { type: 'array', maxItems: 50 },
-    allowedTools: { type: 'array', maxItems: 30 }
+    allowedTools: { type: 'array', maxItems: 30 },
+    agentProfile: { type: 'string', maxLength: 40 }
   }),
   async (req, res) => {
     const io = req.app.get('io');
@@ -326,7 +331,8 @@ router.post(
       language,
       documentScope,
       documentIds,
-      allowedTools
+      allowedTools,
+      agentProfile
     } = req.body;
     const generationId =
       typeof idempotencyKey === 'string' && idempotencyKey.trim()
@@ -390,6 +396,10 @@ router.post(
           error: 'Conversation-scoped document retrieval requires an authenticated user and a valid conversationId.'
         });
       }
+      const resolvedProfile = agentProfileRegistry.resolve(agentProfile);
+      if (!resolvedProfile.ok) {
+        return res.status(400).json({ error: resolvedProfile.error });
+      }
 
       if (io && userRoom) {
         io.to(userRoom).emit('bot_typing_start', { model: model || 'auto' });
@@ -409,6 +419,7 @@ router.post(
           documentIds: Array.isArray(documentIds) ? documentIds : [],
           executionId: generationId,
           guestId: req.isGuest ? req.guestId : null,
+          agentProfile: resolvedProfile.profile || resolvedProfile.profileId,
           requestedAllowList: Array.isArray(allowedTools) ? allowedTools : null,
           onExecutionEvent: (evt) => {
             if (io && userRoom) {
@@ -431,6 +442,7 @@ router.post(
       const executionId = result?.executionId || generationId;
       const executionStatus = result?.executionStatus || 'completed';
       const terminationReason = result?.terminationReason || null;
+      const effectiveAgentProfile = result?.agentProfile || resolvedProfile.profileId || GENERAL_PROFILE_ID;
       const costEstimate = result?.costEstimate || null;
       const fallbackFrom = result?.fallbackFrom ?? null;
       const generationSucceeded = Boolean(actualProvider);
@@ -454,7 +466,8 @@ router.post(
             citations: validatedCitations,
             toolTrace,
             executionStatus,
-            terminationReason
+            terminationReason,
+            agentProfile: effectiveAgentProfile
           });
         } catch (persistErr) {
           console.error('Error persisting chat messages:', persistErr?.code || 'PERSISTENCE_ERROR');
@@ -514,6 +527,7 @@ router.post(
         executionId,
         executionStatus,
         terminationReason,
+        agentProfile: effectiveAgentProfile,
         costEstimate,
         toolTrace,
         provider: actualProvider,
@@ -562,7 +576,8 @@ router.post(
     language: { type: 'string', maxLength: 32 },
     documentScope: { type: 'string', maxLength: 32 },
     documentIds: { type: 'array', maxItems: 50 },
-    allowedTools: { type: 'array', maxItems: 30 }
+    allowedTools: { type: 'array', maxItems: 30 },
+    agentProfile: { type: 'string', maxLength: 40 }
   }),
   async (req, res) => {
     const io = req.app.get('io');
@@ -579,7 +594,8 @@ router.post(
       language,
       documentScope,
       documentIds,
-      allowedTools
+      allowedTools,
+      agentProfile
     } = req.body;
     const generationId =
       typeof idempotencyKey === 'string' && idempotencyKey.trim()
@@ -617,6 +633,10 @@ router.post(
       return res.status(400).json({
         error: 'Conversation-scoped document retrieval requires an authenticated user and a valid conversationId.'
       });
+    }
+    const resolvedProfile = agentProfileRegistry.resolve(agentProfile);
+    if (!resolvedProfile.ok) {
+      return res.status(400).json({ error: resolvedProfile.error });
     }
     const detectedCmd = (prompt && prompt.trim().startsWith('/')) ? prompt.trim().split(' ')[0] : null;
 
@@ -726,6 +746,7 @@ router.post(
           documentIds: Array.isArray(documentIds) ? documentIds : [],
           executionId: generationId,
           guestId: req.isGuest ? req.guestId : null,
+          agentProfile: resolvedProfile.profile || resolvedProfile.profileId,
           requestedAllowList: Array.isArray(allowedTools) ? allowedTools : null,
           onExecutionEvent: (evt) => {
             if (!closed && !abortController.signal.aborted) {
@@ -764,6 +785,7 @@ router.post(
       const executionId = result?.executionId || generationId;
       const executionStatus = result?.executionStatus || 'completed';
       const terminationReason = result?.terminationReason || null;
+      const effectiveAgentProfile = result?.agentProfile || resolvedProfile.profileId || GENERAL_PROFILE_ID;
       const costEstimate = result?.costEstimate || null;
       const fallbackFrom = result?.fallbackFrom ?? null;
       const streamed = Boolean(result?.streamed);
@@ -787,7 +809,8 @@ router.post(
           citations: validatedCitations,
           toolTrace,
           executionStatus,
-          terminationReason
+          terminationReason,
+          agentProfile: effectiveAgentProfile
         });
       }
 
@@ -818,6 +841,7 @@ router.post(
         executionId,
         executionStatus,
         terminationReason,
+        agentProfile: effectiveAgentProfile,
         costEstimate,
         toolTrace,
         provider: actualProvider,
@@ -895,6 +919,18 @@ router.post(
     }
   }
 );
+
+// GET /api/chat/profiles - List available specialized agent profiles (Phase 4.5)
+router.get('/profiles', optionalAuth, (req, res) => {
+  const permContext = {
+    userId: req.isGuest ? null : req.user?.id,
+    isGuest: Boolean(req.isGuest)
+  };
+  return res.json({
+    defaultProfile: GENERAL_PROFILE_ID,
+    profiles: agentProfileRegistry.listPublic(permContext)
+  });
+});
 
 // POST /api/chat/executions/:executionId/cancel - Ownership-verified cancellation of an active agent execution (Phase 4.4)
 router.post('/executions/:executionId/cancel', optionalAuth, (req, res) => {

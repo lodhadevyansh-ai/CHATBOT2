@@ -139,6 +139,8 @@ export function reconcilePersistedMessages(
         assistantMessage?.executionStatus || metadata?.executionStatus || msg.executionStatus || null;
       const resolvedTerminationReason =
         assistantMessage?.terminationReason || metadata?.terminationReason || msg.terminationReason || null;
+      const resolvedAgentProfile =
+        assistantMessage?.agentProfile || metadata?.agentProfile || msg.agentProfile || null;
       return {
         ...msg,
         ...(persistedAssistantId ? { id: persistedAssistantId } : {}),
@@ -149,6 +151,7 @@ export function reconcilePersistedMessages(
         ...(resolvedToolTrace ? { toolTrace: resolvedToolTrace } : {}),
         ...(resolvedExecutionStatus ? { executionStatus: resolvedExecutionStatus } : {}),
         ...(resolvedTerminationReason ? { terminationReason: resolvedTerminationReason } : {}),
+        ...(resolvedAgentProfile ? { agentProfile: resolvedAgentProfile } : {}),
         ...(metadata.provider ? { provider: metadata.provider } : {}),
         ...(metadata.model ? { model: metadata.model } : {}),
         ...(metadata.usage !== undefined ? { usage: metadata.usage } : {}),
