@@ -12,9 +12,16 @@ const messageUsageSchema = new mongoose.Schema(
 const messageCitationSchema = new mongoose.Schema(
   {
     reference: { type: Number, required: true, min: 1 },
-    chunkId: { type: String, required: true, trim: true },
-    documentId: { type: String, required: true, trim: true },
+    sourceType: { type: String, enum: ['document', 'web'], default: 'document' },
+    chunkId: { type: String, default: '', trim: true },
+    documentId: { type: String, default: '', trim: true },
     filename: { type: String, required: true, trim: true, maxlength: 255 },
+    title: { type: String, default: null, trim: true, maxlength: 255 },
+    url: { type: String, default: null, trim: true, maxlength: 2048 },
+    domain: { type: String, default: null, trim: true, maxlength: 255 },
+    publishedAt: { type: String, default: null, maxlength: 64 },
+    retrievedAt: { type: String, default: null, maxlength: 64 },
+    excerpt: { type: String, default: null, maxlength: 400 },
     page: { type: Number, default: null, min: 1 },
     chunkIndex: { type: Number, default: null, min: 0 }
   },

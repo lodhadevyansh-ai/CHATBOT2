@@ -11,6 +11,7 @@ import { modelRouter } from '../ai/modelRouter.js';
 import { runToolCallingLoop } from '../ai/toolCallLoop.js';
 import { toolRegistry } from '../tools/registry.js';
 import { agentProfileRegistry, GENERAL_PROFILE_ID } from '../agents/profiles/index.js';
+import { runDeepResearch } from '../agents/deepResearch/index.js';
 import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWebSearchResults as searchServiceFetchWebResults } from '../ai/searchService.js';
 import { getOfflineCodeAnalysis } from './offlineCodeAnalysis.js';
@@ -355,8 +356,10 @@ export function generateAIResponse(
     guestId = null,
     executionLimits = null,
     agentProfile = null,
+    deepResearch = false,
     requestedAllowList = null,
-    onExecutionEvent = null
+    onExecutionEvent = null,
+    onResearchEvent = null
   } = options || {};
   const resolvedProfileEntry =
     agentProfile && typeof agentProfile === 'object' && agentProfile.id
@@ -485,6 +488,49 @@ export function generateAIResponse(
         }).catch(() => ({ savedMemories: [], pendingMemories: [] }))
       : Promise.resolve({ savedMemories: [], pendingMemories: [] });
     const langInstruction = getLanguageSystemInstruction(targetLanguage);
+
+    // 3. Dedicated Phase 4.6 Bounded Deep Research workflow (explicit opt-in under Research Assistant)
+    if (deepResearch === true && activeProfileId === 'research') {
+      const researchRes = await runDeepResearch({
+        question: prompt,
+        history,
+        userId: userId || null,
+        guestId: guestId || null,
+        isGuest: !userId,
+        conversationId: conversationId || null,
+        executionId,
+        requestedModel: modelProvider || 'auto',
+        requestedProvider,
+        languageInstruction: langInstruction,
+        existingDocumentChunks: retrievedChunks,
+        signal,
+        onResearchEvent,
+        onExecutionEvent,
+        stream,
+        onToken: wrappedOnToken
+      });
+      const memResult = await memoryExtractionPromise;
+      return {
+        response: researchRes.text,
+        citations: Array.isArray(researchRes.citations) ? researchRes.citations : [],
+        newMemories: Array.isArray(memResult?.savedMemories) ? memResult.savedMemories : [],
+        pendingMemories: Array.isArray(memResult?.pendingMemories) ? memResult.pendingMemories : [],
+        userMemories,
+        provider: researchRes.provider || null,
+        model: researchRes.model || null,
+        usage: researchRes.usage || null,
+        fallbackFrom: researchRes.fallbackFrom ?? null,
+        streamed: Boolean(researchRes.streamed),
+        agentProfile: activeProfileId,
+        deepResearch: true,
+        executionId: researchRes.executionId || executionId || null,
+        executionStatus: researchRes.executionStatus || 'completed',
+        terminationReason: researchRes.terminationReason || null,
+        costEstimate: researchRes.costEstimate || null,
+        toolTrace: Array.isArray(researchRes.toolTrace) ? researchRes.toolTrace : [],
+        researchSummary: researchRes.researchSummary || null
+      };
+    }
 
     // Prepare structured document parts & image parts for contextBuilder
     const documents = parsedAttachments

@@ -48,6 +48,43 @@ export function buildCitationRegistry(retrievedChunks = []) {
     const chunk = retrievedChunks[i];
     if (!chunk || typeof chunk !== 'object') continue;
 
+    const isWebSource = chunk.sourceType === 'web' || (typeof chunk.url === 'string' && !chunk.documentId);
+    if (isWebSource) {
+      const rawUrl = typeof chunk.url === 'string' ? chunk.url.trim() : '';
+      if (!rawUrl) continue;
+      const webKey = `web:${rawUrl}`;
+      if (byChunkId.has(webKey)) continue;
+
+      const reference = entries.length + 1;
+      const title =
+        typeof chunk.title === 'string' && chunk.title.trim()
+          ? chunk.title.trim().slice(0, 200)
+          : (typeof chunk.domain === 'string' && chunk.domain.trim() ? chunk.domain.trim() : rawUrl);
+      const domain = typeof chunk.domain === 'string' && chunk.domain.trim() ? chunk.domain.trim() : '';
+
+      const entry = Object.freeze({
+        id: webKey,
+        chunkId: webKey,
+        sourceType: 'web',
+        reference,
+        documentId: '',
+        filename: title,
+        title,
+        url: rawUrl,
+        domain,
+        publishedAt: chunk.publishedAt || null,
+        retrievedAt: chunk.retrievedAt || null,
+        excerpt: typeof chunk.excerpt === 'string' ? chunk.excerpt.slice(0, 300) : '',
+        page: null,
+        chunkIndex: null
+      });
+
+      entries.push(entry);
+      byReference.set(reference, entry);
+      byChunkId.set(webKey, entry);
+      continue;
+    }
+
     const rawChunkId = String(chunk.chunkId || chunk.id || '').trim();
     const rawDocId = String(chunk.documentId || '').trim();
     if (!rawChunkId || !rawDocId) continue;
@@ -72,6 +109,7 @@ export function buildCitationRegistry(retrievedChunks = []) {
     const entry = Object.freeze({
       id: rawChunkId,
       chunkId: rawChunkId,
+      sourceType: 'document',
       reference,
       documentId: rawDocId,
       filename,
@@ -228,14 +266,28 @@ export function validateCitations(answerText = '', registry) {
     seenValid.add(refNum);
     validReferences.push(refNum);
 
-    citations.push({
-      reference: entry.reference,
-      chunkId: entry.chunkId,
-      documentId: entry.documentId,
-      filename: entry.filename,
-      page: entry.page,
-      ...(entry.chunkIndex !== null ? { chunkIndex: entry.chunkIndex } : {})
-    });
+    if (entry.sourceType === 'web') {
+      citations.push({
+        reference: entry.reference,
+        sourceType: 'web',
+        title: entry.title,
+        filename: entry.title,
+        url: entry.url,
+        domain: entry.domain,
+        ...(entry.publishedAt ? { publishedAt: entry.publishedAt } : {}),
+        ...(entry.retrievedAt ? { retrievedAt: entry.retrievedAt } : {}),
+        ...(entry.excerpt ? { excerpt: entry.excerpt } : {})
+      });
+    } else {
+      citations.push({
+        reference: entry.reference,
+        chunkId: entry.chunkId,
+        documentId: entry.documentId,
+        filename: entry.filename,
+        page: entry.page,
+        ...(entry.chunkIndex !== null ? { chunkIndex: entry.chunkIndex } : {})
+      });
+    }
   }
 
   const sanitizedText =

@@ -314,7 +314,8 @@ router.post(
     documentScope: { type: 'string', maxLength: 32 },
     documentIds: { type: 'array', maxItems: 50 },
     allowedTools: { type: 'array', maxItems: 30 },
-    agentProfile: { type: 'string', maxLength: 40 }
+    agentProfile: { type: 'string', maxLength: 40 },
+    deepResearch: { type: 'boolean' }
   }),
   async (req, res) => {
     const io = req.app.get('io');
@@ -332,7 +333,8 @@ router.post(
       documentScope,
       documentIds,
       allowedTools,
-      agentProfile
+      agentProfile,
+      deepResearch
     } = req.body;
     const generationId =
       typeof idempotencyKey === 'string' && idempotencyKey.trim()
@@ -400,6 +402,11 @@ router.post(
       if (!resolvedProfile.ok) {
         return res.status(400).json({ error: resolvedProfile.error });
       }
+      if (deepResearch === true && resolvedProfile.profileId !== 'research') {
+        return res.status(400).json({
+          error: 'Deep Research mode requires the Research Assistant profile (agentProfile: "research").'
+        });
+      }
 
       if (io && userRoom) {
         io.to(userRoom).emit('bot_typing_start', { model: model || 'auto' });
@@ -420,10 +427,16 @@ router.post(
           executionId: generationId,
           guestId: req.isGuest ? req.guestId : null,
           agentProfile: resolvedProfile.profile || resolvedProfile.profileId,
+          deepResearch: Boolean(deepResearch),
           requestedAllowList: Array.isArray(allowedTools) ? allowedTools : null,
           onExecutionEvent: (evt) => {
             if (io && userRoom) {
               io.to(userRoom).emit('agent:progress', evt);
+            }
+          },
+          onResearchEvent: (eventName, payload) => {
+            if (io && userRoom) {
+              io.to(userRoom).emit(eventName, payload);
             }
           }
         }
@@ -577,7 +590,8 @@ router.post(
     documentScope: { type: 'string', maxLength: 32 },
     documentIds: { type: 'array', maxItems: 50 },
     allowedTools: { type: 'array', maxItems: 30 },
-    agentProfile: { type: 'string', maxLength: 40 }
+    agentProfile: { type: 'string', maxLength: 40 },
+    deepResearch: { type: 'boolean' }
   }),
   async (req, res) => {
     const io = req.app.get('io');
@@ -595,7 +609,8 @@ router.post(
       documentScope,
       documentIds,
       allowedTools,
-      agentProfile
+      agentProfile,
+      deepResearch
     } = req.body;
     const generationId =
       typeof idempotencyKey === 'string' && idempotencyKey.trim()
@@ -637,6 +652,11 @@ router.post(
     const resolvedProfile = agentProfileRegistry.resolve(agentProfile);
     if (!resolvedProfile.ok) {
       return res.status(400).json({ error: resolvedProfile.error });
+    }
+    if (deepResearch === true && resolvedProfile.profileId !== 'research') {
+      return res.status(400).json({
+        error: 'Deep Research mode requires the Research Assistant profile (agentProfile: "research").'
+      });
     }
     const detectedCmd = (prompt && prompt.trim().startsWith('/')) ? prompt.trim().split(' ')[0] : null;
 
@@ -747,6 +767,7 @@ router.post(
           executionId: generationId,
           guestId: req.isGuest ? req.guestId : null,
           agentProfile: resolvedProfile.profile || resolvedProfile.profileId,
+          deepResearch: Boolean(deepResearch),
           requestedAllowList: Array.isArray(allowedTools) ? allowedTools : null,
           onExecutionEvent: (evt) => {
             if (!closed && !abortController.signal.aborted) {
@@ -754,6 +775,14 @@ router.post(
             }
             if (io && userRoom) {
               io.to(userRoom).emit('agent:progress', evt);
+            }
+          },
+          onResearchEvent: (eventName, payload) => {
+            if (!closed && !abortController.signal.aborted) {
+              sendEvent('research', payload);
+            }
+            if (io && userRoom) {
+              io.to(userRoom).emit(eventName, payload);
             }
           },
           onToken: (delta) => {
@@ -971,6 +1000,34 @@ router.post('/executions/:executionId/cancel', optionalAuth, (req, res) => {
     ok: true,
     executionId: result.executionId,
     status: result.status
+  });
+});
+
+// GET /api/chat/executions/:executionId/status - Ownership-verified live execution state recovery (Phase 4.6 reconnect)
+router.get('/executions/:executionId/status', requireAuth, (req, res) => {
+  const executionId = typeof req.params.executionId === 'string' ? req.params.executionId.trim() : '';
+  if (!executionId || executionId.length > 128) {
+    return res.status(400).json({ error: 'Invalid execution ID.' });
+  }
+
+  const entry = activeExecutions.get(executionId);
+  if (!entry) {
+    return res.status(404).json({ error: 'Active execution not found.', executionId, active: false });
+  }
+
+  const ownerKey = buildExecutionOwnerKey({ userId: req.user.id, isGuest: false });
+  if (!ownerKey || entry.ownerKey !== ownerKey) {
+    return res.status(403).json({ error: 'You are not authorized to view this execution.', executionId });
+  }
+
+  const researchState = typeof entry.ctx.getResearchState === 'function' ? entry.ctx.getResearchState() : null;
+  return res.json({
+    active: true,
+    executionId,
+    status: entry.ctx.getStatus(),
+    terminationReason: entry.ctx.getTerminationReason(),
+    elapsedMs: entry.ctx.getElapsedMs(),
+    researchState
   });
 });
 

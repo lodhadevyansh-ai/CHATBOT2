@@ -16,11 +16,17 @@ import { GlobalSearchModal } from './components/GlobalSearchModal'
 import { DocumentLibrary } from './components/DocumentLibrary'
 import { CitationList } from './components/CitationList'
 import { ToolCallTrace } from './components/ToolCallTrace'
+import { ResearchProgress } from './components/ResearchProgress'
 import { socketManager } from './socket'
 import {
   applyExecutionProgressToMessages,
   cancelActiveExecutionRequest
 } from './utils/toolTraceState'
+import {
+  RESEARCH_EVENTS,
+  applyResearchEventToMessages,
+  fetchResearchExecutionStatus
+} from './utils/researchProgressState'
 import {
   DEFAULT_AGENT_PROFILE_ID,
   DEFAULT_AGENT_PROFILES,
@@ -62,7 +68,9 @@ function ChatInput({
   onChangeDocumentScope,
   agentProfile = DEFAULT_AGENT_PROFILE_ID,
   agentProfiles = DEFAULT_AGENT_PROFILES,
-  onChangeAgentProfile
+  onChangeAgentProfile,
+  deepResearch = false,
+  onToggleDeepResearch
 }) {
   const [inputText, setInputText] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -405,6 +413,19 @@ function ChatInput({
           </select>
         )}
 
+        {agentProfile === 'research' && onToggleDeepResearch && (
+          <button
+            type="button"
+            className={`doc-scope-select deep-research-toggle ${deepResearch ? 'active' : ''}`}
+            aria-pressed={deepResearch}
+            title="Enable bounded multi-query Deep Research with verified web citations"
+            disabled={isLoading}
+            onClick={() => onToggleDeepResearch(!deepResearch)}
+          >
+            {deepResearch ? '🔬 Deep: On' : '🔬 Deep: Off'}
+          </button>
+        )}
+
         {isAuthenticated && onChangeDocumentScope && (
           <select
             className="doc-scope-select"
@@ -735,7 +756,7 @@ function FileBadge({ attachment }) {
   );
 }
 
-function ChatMessage({ message, sender, user, attachments, citations = [], toolTrace = [], executionStatus = null, terminationReason = null, agentProfile = null, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
+function ChatMessage({ message, sender, user, attachments, citations = [], toolTrace = [], researchProgress = null, executionStatus = null, terminationReason = null, agentProfile = null, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
   const [translateTarget, setTranslateTarget] = useState(selectedLanguage || 'en');
 
   useEffect(() => {
@@ -760,6 +781,9 @@ function ChatMessage({ message, sender, user, attachments, citations = [], toolT
               <FileBadge key={att.id || i} attachment={att} />
             ))}
           </div>
+        )}
+        {sender === 'robot' && researchProgress && (
+          <ResearchProgress progress={researchProgress} />
         )}
         {sender === 'robot' && (Array.isArray(toolTrace) && toolTrace.length > 0 || executionStatus === 'timed_out' || executionStatus === 'limit_reached') && (
           <ToolCallTrace
@@ -1016,6 +1040,7 @@ function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, s
             attachments={chatMessage.attachments}
             citations={chatMessage.citations}
             toolTrace={chatMessage.toolTrace}
+            researchProgress={chatMessage.researchProgress}
             executionStatus={chatMessage.executionStatus}
             terminationReason={chatMessage.terminationReason}
             agentProfile={chatMessage.agentProfile}
@@ -1102,6 +1127,7 @@ function App() {
   const [agentProfile, setAgentProfile] = useState(() =>
     normalizeAgentProfileId(localStorage.getItem('chatbot_agent_profile'))
   );
+  const [deepResearch, setDeepResearch] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1433,6 +1459,16 @@ function App() {
     const unsubConn = socketManager.subscribe('socket:connected', (data) => {
       setSocketConnected(true);
       if (data && data.onlineCount) setOnlineCount(data.onlineCount);
+      // Recover live deep-research status if a socket reconnected mid-execution
+      const activeExecId = activeExecutionIdRef.current;
+      const targetMsgId = activeAssistantMsgIdRef.current;
+      if (token && activeExecId && targetMsgId) {
+        fetchResearchExecutionStatus({ executionId: activeExecId, token }).then((state) => {
+          if (state) {
+            setChatMessages((prev) => applyResearchEventToMessages(prev, targetMsgId, state));
+          }
+        });
+      }
     });
 
     const unsubDisconnect = socketManager.subscribe('disconnect', () => {
@@ -1475,6 +1511,18 @@ function App() {
       }
       setChatMessages((prev) => applyExecutionProgressToMessages(prev, targetMsgId, evt));
     });
+    const unsubResearchEvents = RESEARCH_EVENTS.map((eventName) =>
+      socketManager.subscribe(eventName, (payload) => {
+        const targetMsgId = activeAssistantMsgIdRef.current;
+        const currentExecId = activeExecutionIdRef.current;
+        if (!targetMsgId || !payload || (currentExecId && payload.executionId && payload.executionId !== currentExecId)) {
+          return;
+        }
+        setChatMessages((prev) =>
+          applyResearchEventToMessages(prev, targetMsgId, { event: eventName, ...payload })
+        );
+      })
+    );
 
     return () => {
       unsubConn();
@@ -1486,6 +1534,7 @@ function App() {
       unsubBotTypingStart();
       unsubBotTypingStop();
       unsubAgentProgress();
+      unsubResearchEvents.forEach((unsub) => unsub());
     };
   }, [token]);
 
@@ -1845,6 +1894,7 @@ function App() {
       ...modelPayload,
       targetLanguage: selectedLanguage,
       agentProfile: normalizeAgentProfileId(agentProfile, agentProfiles),
+      ...(agentProfile === 'research' && deepResearch ? { deepResearch: true } : {}),
       idempotencyKey: executionId,
       ...(token ? { documentScope: effectiveDocScope } : {}),
       ...(token && activeConvId ? { conversationId: activeConvId } : {})
@@ -1869,6 +1919,10 @@ function App() {
         onProgress: (evt) => {
           if (controller.signal.aborted) return;
           setChatMessages((prev) => applyExecutionProgressToMessages(prev, assistantMsgId, evt));
+        },
+        onResearch: (evt) => {
+          if (controller.signal.aborted) return;
+          setChatMessages((prev) => applyResearchEventToMessages(prev, assistantMsgId, evt));
         },
         onToken: (delta) => {
           if (controller.signal.aborted) return;
@@ -2302,9 +2356,12 @@ function App() {
               }}
               agentProfile={agentProfile}
               agentProfiles={agentProfiles}
+              deepResearch={deepResearch}
+              onToggleDeepResearch={setDeepResearch}
               onChangeAgentProfile={(nextProfile) => {
                 const normalized = normalizeAgentProfileId(nextProfile, agentProfiles);
                 setAgentProfile(normalized);
+                if (normalized !== 'research') setDeepResearch(false);
                 localStorage.setItem('chatbot_agent_profile', normalized);
               }}
             />
@@ -2351,9 +2408,12 @@ function App() {
               }}
               agentProfile={agentProfile}
               agentProfiles={agentProfiles}
+              deepResearch={deepResearch}
+              onToggleDeepResearch={setDeepResearch}
               onChangeAgentProfile={(nextProfile) => {
                 const normalized = normalizeAgentProfileId(nextProfile, agentProfiles);
                 setAgentProfile(normalized);
+                if (normalized !== 'research') setDeepResearch(false);
                 localStorage.setItem('chatbot_agent_profile', normalized);
               }}
             />

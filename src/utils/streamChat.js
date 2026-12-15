@@ -227,6 +227,7 @@ export async function streamChatResponse({
   fetchImpl = globalThis.fetch,
   onStart = null,
   onProgress = null,
+  onResearch = null,
   onToken = null,
   onMetadata = null,
   onDone = null,
@@ -319,6 +320,8 @@ export async function streamChatResponse({
       if (typeof onStart === 'function') onStart(payload);
     } else if (eventName === 'progress') {
       if (typeof onProgress === 'function') onProgress(payload);
+    } else if (eventName === 'research') {
+      if (typeof onResearch === 'function') onResearch(payload);
     } else if (eventName === 'token') {
       const delta = typeof payload?.delta === 'string' ? payload.delta : '';
       if (delta.length > 0) {

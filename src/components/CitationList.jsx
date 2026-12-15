@@ -49,7 +49,21 @@ export function CitationList({ citations = [] }) {
         <div className="citation-detail-popover" role="region" aria-label={`Source details for citation ${activeCitation.reference}`}>
           <div className="citation-detail-header">
             <span className="citation-detail-badge">[{activeCitation.reference}]</span>
-            <span className="citation-detail-filename">{activeCitation.filename}</span>
+            {activeCitation.sourceType === 'web' && activeCitation.url ? (
+              <a
+                href={activeCitation.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="citation-detail-filename"
+              >
+                {activeCitation.title || activeCitation.filename}
+              </a>
+            ) : (
+              <span className="citation-detail-filename">{activeCitation.filename}</span>
+            )}
+            {activeCitation.sourceType === 'web' && activeCitation.domain && (
+              <span className="citation-detail-page">{activeCitation.domain}</span>
+            )}
             {activeCitation.page !== null && (
               <span className="citation-detail-page">Page {activeCitation.page}</span>
             )}
