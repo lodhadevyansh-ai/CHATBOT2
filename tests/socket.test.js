@@ -186,11 +186,27 @@ describe('Phase 1C Socket.IO Hardening & Isolation Tests', () => {
     guest.on('bot_typing_start', (p) => receivedGuest.push({ ev: 'typing_start', p }));
     guest.on('bot_typing_stop', () => receivedGuest.push({ ev: 'typing_stop' }));
 
+    const { providerRegistry } = await import('../server/ai/providerRegistry.js');
+    const openaiAdapter = providerRegistry.get('openai');
+    const origGen = openaiAdapter.generate;
+    const origCfg = openaiAdapter.isConfigured;
+    openaiAdapter.isConfigured = () => true;
+    openaiAdapter.generate = async ({ messages }) => {
+      const prompt = messages[messages.length - 1]?.content || '';
+      const reply = prompt.includes('5 + 5') ? 'The answer is 10.' : 'The answer is 4.';
+      return {
+        text: reply,
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        usage: { promptTokens: 8, completionTokens: 4, totalTokens: 12 }
+      };
+    };
+
     try {
-      // Uses local calculator tool ("calculate 2 + 2") so zero external/paid AI calls occur
+      // Uses mocked OpenAI adapter so zero external/paid AI calls occur
       const genA = await srv.request('POST', '/api/chat/generate', {
         token: userA.token,
-        body: { prompt: 'calculate 2 + 2' }
+        body: { prompt: 'calculate 2 + 2', model: 'gpt-4o-mini', provider: 'openai' }
       });
       assert.equal(genA.status, 200);
       await delay(100);
@@ -205,7 +221,7 @@ describe('Phase 1C Socket.IO Hardening & Isolation Tests', () => {
       receivedA.length = 0;
       const genB = await srv.request('POST', '/api/chat/generate', {
         token: userB.token,
-        body: { prompt: 'calculate 5 + 5' }
+        body: { prompt: 'calculate 5 + 5', model: 'gpt-4o-mini', provider: 'openai' }
       });
       assert.equal(genB.status, 200);
       await delay(100);
@@ -214,6 +230,8 @@ describe('Phase 1C Socket.IO Hardening & Isolation Tests', () => {
       assert.equal(receivedA.length, 0, 'User A must NOT receive User B events');
       assert.equal(receivedGuest.length, 0, 'Guest must NOT receive User B events');
     } finally {
+      openaiAdapter.generate = origGen;
+      openaiAdapter.isConfigured = origCfg;
       sockA.disconnect();
       sockB.disconnect();
       guest.disconnect();

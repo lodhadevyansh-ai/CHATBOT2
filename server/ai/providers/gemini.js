@@ -2,10 +2,12 @@ import { GoogleGenAI } from '@google/genai';
 import { config } from '../../config/index.js';
 import {
   assertSupportedRequest,
+  convertToolsForGemini,
   createProviderError,
   extractErrorStatus,
   fetchWithTimeout,
   isAuthStatus,
+  normalizeToolCall,
   normalizeUsage,
   redactSecret
 } from './base.js';
@@ -39,8 +41,57 @@ function buildGeminiContents({ messages = [], images = [] }) {
   const contents = [];
 
   const normalizedMessages = Array.isArray(messages) ? messages : [];
-  normalizedMessages.forEach((msg, index) => {
-    if (!msg || typeof msg.content !== 'string') return;
+  for (let index = 0; index < normalizedMessages.length; index++) {
+    const msg = normalizedMessages[index];
+    if (!msg || typeof msg !== 'object') continue;
+
+    // Group consecutive tool results into one user turn with functionResponse parts
+    if (msg.role === 'tool' && typeof msg.name === 'string') {
+      const responseParts = [];
+      let cursor = index;
+      while (cursor < normalizedMessages.length && normalizedMessages[cursor]?.role === 'tool') {
+        const toolMsg = normalizedMessages[cursor];
+        let parsedResp;
+        try {
+          parsedResp = typeof toolMsg.content === 'string' ? JSON.parse(toolMsg.content) : toolMsg.content;
+        } catch {
+          parsedResp = { result: String(toolMsg.content || '') };
+        }
+        if (parsedResp === null || typeof parsedResp !== 'object' || Array.isArray(parsedResp)) {
+          parsedResp = { result: parsedResp };
+        }
+        responseParts.push({
+          functionResponse: {
+            name: toolMsg.name,
+            response: parsedResp
+          }
+        });
+        cursor += 1;
+      }
+      contents.push({ role: 'user', parts: responseParts });
+      index = cursor - 1;
+      continue;
+    }
+
+    // Assistant turn with Gemini functionCall parts
+    if ((msg.role === 'assistant' || msg.role === 'model') && Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+      const parts = [];
+      if (typeof msg.content === 'string' && msg.content.length > 0) {
+        parts.push({ text: msg.content });
+      }
+      for (const tc of msg.toolCalls) {
+        parts.push({
+          functionCall: {
+            name: tc.name,
+            args: tc.arguments && typeof tc.arguments === 'object' ? tc.arguments : {}
+          }
+        });
+      }
+      contents.push({ role: 'model', parts });
+      continue;
+    }
+
+    if (typeof msg.content !== 'string') continue;
     const role = msg.role === 'assistant' || msg.role === 'model' ? 'model' : 'user';
     const parts = [{ text: msg.content }];
 
@@ -56,9 +107,38 @@ function buildGeminiContents({ messages = [], images = [] }) {
     }
 
     contents.push({ role, parts });
-  });
+  }
 
   return contents;
+}
+
+function extractGeminiFunctionCalls(payload, startIndex = 0) {
+  if (!payload || typeof payload !== 'object') return [];
+  const rawCalls = [];
+  if (Array.isArray(payload.functionCalls) && payload.functionCalls.length > 0) {
+    rawCalls.push(...payload.functionCalls);
+  } else {
+    const parts = payload?.candidates?.[0]?.content?.parts;
+    if (Array.isArray(parts)) {
+      for (const p of parts) {
+        if (p && p.functionCall && typeof p.functionCall.name === 'string') {
+          rawCalls.push(p.functionCall);
+        }
+      }
+    }
+  }
+  return rawCalls
+    .map((fc, idx) =>
+      normalizeToolCall(
+        {
+          id: fc.id || `gemini_fc_${startIndex + idx + 1}_${fc.name}`,
+          name: fc.name,
+          parsedArguments: fc.args ?? {}
+        },
+        startIndex + idx
+      )
+    )
+    .filter((tc) => Boolean(tc.name));
 }
 
 function parseGeminiUsage(usageMetadata) {
@@ -116,15 +196,16 @@ export function createGeminiProvider({
       }
 
       const contents = buildGeminiContents({ messages, images });
+      const geminiTools = convertToolsForGemini(tools);
       const enableGrounding =
-        Array.isArray(tools) &&
-        tools.some((t) => t && typeof t === 'object' && Object.prototype.hasOwnProperty.call(t, 'googleSearch'));
+        Array.isArray(geminiTools) &&
+        geminiTools.some((t) => t && typeof t === 'object' && Object.prototype.hasOwnProperty.call(t, 'googleSearch'));
       const sdkConfig = {};
       if (system && typeof system === 'string' && system.trim()) {
         sdkConfig.systemInstruction = system;
       }
-      if (enableGrounding) {
-        sdkConfig.tools = [{ googleSearch: {} }];
+      if (geminiTools) {
+        sdkConfig.tools = geminiTools;
       }
       if (signal) {
         sdkConfig.abortSignal = signal;
@@ -159,6 +240,7 @@ export function createGeminiProvider({
               let fullText = '';
               let lastUsageMetadata = null;
               let lastGroundingMetadata = null;
+              const streamedFunctionCalls = [];
 
               for await (const chunk of streamResponse) {
                 if (signal?.aborted) {
@@ -177,6 +259,11 @@ export function createGeminiProvider({
                   lastGroundingMetadata = chunk.candidates[0].groundingMetadata;
                 }
 
+                const chunkCalls = extractGeminiFunctionCalls(chunk, streamedFunctionCalls.length);
+                if (chunkCalls.length > 0) {
+                  streamedFunctionCalls.push(...chunkCalls);
+                }
+
                 const delta = extractChunkText(chunk);
                 if (delta.length > 0) {
                   emittedAnyChunk = true;
@@ -185,6 +272,17 @@ export function createGeminiProvider({
                     onToken(delta);
                   }
                 }
+              }
+
+              if (streamedFunctionCalls.length > 0) {
+                return {
+                  text: fullText,
+                  toolCalls: streamedFunctionCalls,
+                  finishReason: 'tool_calls',
+                  usage: parseGeminiUsage(lastUsageMetadata),
+                  provider: 'gemini',
+                  model: modelName
+                };
               }
 
               if (fullText.length > 0) {
@@ -212,6 +310,18 @@ export function createGeminiProvider({
               contents,
               config: sdkConfig
             });
+
+            const functionCalls = extractGeminiFunctionCalls(response, 0);
+            if (functionCalls.length > 0) {
+              return {
+                text: typeof response?.text === 'string' ? response.text : '',
+                toolCalls: functionCalls,
+                finishReason: 'tool_calls',
+                usage: parseGeminiUsage(response?.usageMetadata),
+                provider: 'gemini',
+                model: modelName
+              };
+            }
 
             if (response && typeof response.text === 'string' && response.text.length > 0) {
               console.log(`[AI GEMINI RESULT] success: true, model: ${modelName}, HTTP status: 200`);

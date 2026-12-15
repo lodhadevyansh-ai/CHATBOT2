@@ -1,10 +1,14 @@
 import OpenAI from 'openai';
 import { config } from '../../config/index.js';
 import {
+  accumulateStreamToolCallDeltas,
   assertSupportedRequest,
+  convertToolsForOpenAI,
   createProviderError,
   extractErrorStatus,
+  finalizeAccumulatedToolCalls,
   isAuthStatus,
+  normalizeToolCall,
   normalizeUsage,
   redactSecret
 } from './base.js';
@@ -17,7 +21,31 @@ function buildGroqMessages({ system, messages = [] }) {
 
   const list = Array.isArray(messages) ? messages : [];
   list.forEach((msg) => {
-    if (!msg || typeof msg.content !== 'string') return;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.role === 'tool' && typeof msg.toolCallId === 'string') {
+      out.push({
+        role: 'tool',
+        tool_call_id: msg.toolCallId,
+        content: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content ?? {})
+      });
+      return;
+    }
+    if (msg.role === 'assistant' && Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+      out.push({
+        role: 'assistant',
+        content: typeof msg.content === 'string' && msg.content.length > 0 ? msg.content : null,
+        tool_calls: msg.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: {
+            name: tc.name,
+            arguments: typeof tc.rawArguments === 'string' ? tc.rawArguments : JSON.stringify(tc.arguments ?? {})
+          }
+        }))
+      });
+      return;
+    }
+    if (typeof msg.content !== 'string') return;
     out.push({
       role: msg.role === 'assistant' ? 'assistant' : 'user',
       content: msg.content
@@ -71,6 +99,7 @@ export function createGroqProvider({
       }
 
       const formattedMessages = buildGroqMessages({ system, messages });
+      const groqTools = convertToolsForOpenAI(tools);
       const groqClient = createClient(apiKey, baseURL);
       const targetModels =
         typeof model === 'string' && models.includes(model)
@@ -96,7 +125,8 @@ export function createGroqProvider({
                 model: modelName,
                 messages: formattedMessages,
                 temperature: 0.7,
-                stream: true
+                stream: true,
+                ...(groqTools ? { tools: groqTools, tool_choice: 'auto' } : {})
               },
               requestOptions
             );
@@ -104,6 +134,7 @@ export function createGroqProvider({
             let fullText = '';
             let resolvedModel = modelName;
             let finalUsage = null;
+            const toolCallAccumulator = new Map();
 
             for await (const chunk of streamResponse) {
               if (signal?.aborted) {
@@ -124,6 +155,11 @@ export function createGroqProvider({
                 finalUsage = chunkUsage;
               }
 
+              const deltaToolCalls = chunk?.choices?.[0]?.delta?.tool_calls;
+              if (Array.isArray(deltaToolCalls) && deltaToolCalls.length > 0) {
+                accumulateStreamToolCallDeltas(toolCallAccumulator, deltaToolCalls);
+              }
+
               const delta = chunk?.choices?.[0]?.delta?.content;
               if (typeof delta === 'string' && delta.length > 0) {
                 emittedAnyChunk = true;
@@ -132,6 +168,18 @@ export function createGroqProvider({
                   onToken(delta);
                 }
               }
+            }
+
+            const streamToolCalls = finalizeAccumulatedToolCalls(toolCallAccumulator);
+            if (streamToolCalls.length > 0) {
+              return {
+                text: fullText,
+                toolCalls: streamToolCalls,
+                finishReason: 'tool_calls',
+                usage: parseGroqUsage(finalUsage),
+                provider: 'groq',
+                model: resolvedModel
+              };
             }
 
             if (fullText.length > 0) {
@@ -155,12 +203,37 @@ export function createGroqProvider({
             {
               model: modelName,
               messages: formattedMessages,
-              temperature: 0.7
+              temperature: 0.7,
+              ...(groqTools ? { tools: groqTools, tool_choice: 'auto' } : {})
             },
             requestOptions
           );
 
-          const content = response?.choices?.[0]?.message?.content;
+          const messageObj = response?.choices?.[0]?.message;
+          const rawToolCalls = Array.isArray(messageObj?.tool_calls) ? messageObj.tool_calls : [];
+          if (rawToolCalls.length > 0) {
+            const normalizedCalls = rawToolCalls
+              .map((tc, idx) =>
+                normalizeToolCall(
+                  { id: tc?.id, name: tc?.function?.name, rawArguments: tc?.function?.arguments },
+                  idx
+                )
+              )
+              .filter((tc) => Boolean(tc.name));
+
+            if (normalizedCalls.length > 0) {
+              return {
+                text: typeof messageObj?.content === 'string' ? messageObj.content : '',
+                toolCalls: normalizedCalls,
+                finishReason: 'tool_calls',
+                usage: parseGroqUsage(response.usage),
+                provider: 'groq',
+                model: response.model || modelName
+              };
+            }
+          }
+
+          const content = messageObj?.content;
           if (typeof content === 'string' && content.length > 0) {
             console.log(`[AI GROQ RESULT] success: true, model: ${modelName}`);
             return {

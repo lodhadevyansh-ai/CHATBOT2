@@ -232,21 +232,34 @@ describe('Phase 2.5: Error Taxonomy, AbortSignal.timeout, Bounded Retries & Clie
 
   describe('Client response contract (POST /api/chat/generate)', () => {
     it('returns { provider, model, usage, fallbackFrom } alongside existing fields', async () => {
+      const { providerRegistry } = await import('../server/ai/providerRegistry.js');
+      const openaiAdapter = providerRegistry.get('openai');
+      const origGen = openaiAdapter.generate;
+      const origCfg = openaiAdapter.isConfigured;
+      openaiAdapter.isConfigured = () => true;
+      openaiAdapter.generate = async () => ({
+        text: 'The result is 42.',
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 }
+      });
+
       const srv = await createTestAppServer({ connectMongo: false });
       try {
-        // Use deterministic local calculator tool so no external AI call is made
         const res = await srv.request('POST', '/api/chat/generate', {
-          body: { prompt: 'calculate 12 + 30' }
+          body: { prompt: 'calculate 12 + 30', model: 'gpt-4o-mini', provider: 'openai' }
         });
         assert.equal(res.status, 200);
         assert.ok(typeof res.data.response === 'string' && res.data.response.includes('42'));
         assert.ok(Array.isArray(res.data.newMemories));
         assert.equal(typeof res.data.totalMemoriesCount, 'number');
-        assert.equal(res.data.provider, 'tool');
-        assert.equal(res.data.model, 'local-tool');
-        assert.equal(res.data.usage, null);
+        assert.equal(res.data.provider, 'openai');
+        assert.equal(res.data.model, 'gpt-4o-mini');
+        assert.deepEqual(res.data.usage, { promptTokens: 10, completionTokens: 5, totalTokens: 15 });
         assert.equal(res.data.fallbackFrom, null);
       } finally {
+        openaiAdapter.generate = origGen;
+        openaiAdapter.isConfigured = origCfg;
         await srv.close();
         await disconnectDB();
       }

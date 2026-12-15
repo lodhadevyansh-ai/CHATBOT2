@@ -178,21 +178,20 @@ describe('Phase 2.2: Provider Adapters, Model Config & Provider Registry', () =>
       assert.equal(restCalls.length, 1, 'REST fallback must be a single controlled call, not a duplicate 4-model loop');
     });
 
-    it('rejects unsupported streaming on non-streaming capability and non-grounding tools explicitly', async () => {
-      const nonStreamingGemini = createGeminiProvider({
+    it('rejects unsupported streaming on non-streaming capability and non-grounding tools when tools capability is disabled', async () => {
+      const restrictedGemini = createGeminiProvider({
         apiKey: FAKE_KEYS.gemini,
         modelConfig: {
           ...modelConfig.gemini,
-          capabilities: { ...modelConfig.gemini.capabilities, streaming: false }
+          capabilities: { ...modelConfig.gemini.capabilities, streaming: false, tools: false }
         }
       });
       await assert.rejects(
-        () => nonStreamingGemini.generate({ messages: [{ role: 'user', content: 'Hi' }], stream: true }),
+        () => restrictedGemini.generate({ messages: [{ role: 'user', content: 'Hi' }], stream: true }),
         { code: 'STREAMING_NOT_SUPPORTED' }
       );
-      const adapter = createGeminiProvider({ apiKey: FAKE_KEYS.gemini, modelConfig: modelConfig.gemini });
       await assert.rejects(
-        () => adapter.generate({ messages: [{ role: 'user', content: 'Hi' }], tools: [{ name: 'calc' }] }),
+        () => restrictedGemini.generate({ messages: [{ role: 'user', content: 'Hi' }], tools: [{ name: 'calc' }] }),
         { code: 'TOOLS_NOT_SUPPORTED' }
       );
     });

@@ -447,8 +447,22 @@ export function createModelRouter({
 
       for (const candidate of plan.candidates) {
         const { providerId } = candidate;
-        const providerSupportsStream = Boolean(modelConfig?.[providerId]?.capabilities?.streaming);
+        const providerCaps = modelConfig?.[providerId]?.capabilities || {};
+        const providerSupportsStream = Boolean(providerCaps.streaming);
+        const providerSupportsTools = Boolean(providerCaps.tools);
         const useNativeStream = Boolean(stream && providerSupportsStream);
+
+        // Only send tool definitions to providers that genuinely support them
+        // (or Gemini googleSearch grounding when searchGrounding is supported).
+        const isOnlySearchGrounding =
+          Array.isArray(tools) &&
+          tools.length > 0 &&
+          Boolean(providerCaps.searchGrounding) &&
+          tools.every((t) => t && typeof t === 'object' && Object.prototype.hasOwnProperty.call(t, 'googleSearch'));
+        const effectiveTools =
+          Array.isArray(tools) && tools.length > 0 && (providerSupportsTools || isOnlySearchGrounding)
+            ? tools
+            : null;
         let candidateError = null;
 
         for (let attempt = 0; attempt <= boundedMaxRetries; attempt++) {
@@ -470,13 +484,14 @@ export function createModelRouter({
               system,
               messages,
               images,
-              tools,
+              tools: effectiveTools,
               stream: useNativeStream,
               onToken: useNativeStream ? wrappedOnToken : null,
               signal: attemptSignal
             });
+            const hasToolCalls = Array.isArray(result?.toolCalls) && result.toolCalls.length > 0;
             // Non-streaming fallback when caller requested stream but this provider does not support streaming
-            if (stream && !useNativeStream && result?.text && wrappedOnToken) {
+            if (stream && !useNativeStream && !hasToolCalls && result?.text && wrappedOnToken) {
               wrappedOnToken(result.text);
             }
             circuitBreaker.recordSuccess(providerId);

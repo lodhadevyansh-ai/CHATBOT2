@@ -1,4 +1,4 @@
-import { executeToolIfMatched } from './toolsService.js';
+import { isImageGenerationPrompt, generateAIImage } from './imageService.js';
 import { parseAttachment } from './fileParserService.js';
 import {
   extractMemoriesWithPipeline,
@@ -8,6 +8,8 @@ import {
 } from './memoryService.js';
 import { getLanguageSystemInstruction } from './translationService.js';
 import { modelRouter } from '../ai/modelRouter.js';
+import { runToolCallingLoop } from '../ai/toolCallLoop.js';
+import { toolRegistry } from '../tools/registry.js';
 import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWebSearchResults as searchServiceFetchWebResults } from '../ai/searchService.js';
 import { getOfflineCodeAnalysis } from './offlineCodeAnalysis.js';
@@ -34,6 +36,8 @@ async function routeWithContext({
   isSearchGrounded = false,
   requiresSearch = false,
   tools = null,
+  enableToolLoop = false,
+  toolContext = null,
   stream = false,
   onToken = null,
   signal = null
@@ -50,6 +54,24 @@ async function routeWithContext({
     isSearchGrounded,
     languageInstruction
   });
+
+  if (enableToolLoop && !requiresSearch) {
+    return runToolCallingLoop({
+      router: modelRouter,
+      registry: toolRegistry,
+      requestedModel,
+      requestedProvider,
+      system: ctx.system,
+      messages: ctx.messages,
+      images,
+      toolContext: toolContext || {},
+      enableTools: true,
+      stream,
+      onToken,
+      signal,
+      estimatedTokens: ctx.meta.estimatedTokens
+    });
+  }
 
   return modelRouter.routeAndGenerate({
     requestedModel,
@@ -346,24 +368,22 @@ export function generateAIResponse(
     console.log(`[AI ROUTING] isCurrentInfoQuery: ${isCurrentInfo}`);
     console.log(`[AI ROUTING] selected route: ${isCurrentInfo ? 'PATH_B_CURRENT_SEARCH' : 'PATH_A_NORMAL_GEMINI'}`);
 
-    // 1. Tool check FIRST (Instant response under 5ms if prompt matches built-in tool or formula)
-    if (!isCurrentInfo && (!attachments || attachments.length === 0)) {
-      const toolResult = await executeToolIfMatched(prompt);
-      if (toolResult) {
-        console.log(`[AI FINAL] response source: Instant Tool Match ("${prompt}")`);
+    // 1. Dedicated AI Image Generation check (not keyword tool routing; Phase 4.3 uses model-driven function calling for tools)
+    if (!isCurrentInfo && (!attachments || attachments.length === 0) && isImageGenerationPrompt(prompt)) {
+      const imageResult = await generateAIImage(prompt);
+      if (imageResult) {
         const userMemories = await getUserMemories(userId).catch(() => []);
-
-        let finalToolResponse = toolResult;
         if (stream && wrappedOnToken) {
-          wrappedOnToken(finalToolResponse);
+          wrappedOnToken(imageResult);
         }
         return {
-          response: finalToolResponse,
+          response: imageResult,
+          citations: [],
           newMemories: [],
           pendingMemories: [],
           userMemories,
-          provider: 'tool',
-          model: 'local-tool',
+          provider: 'image',
+          model: 'image-generator',
           usage: null,
           fallbackFrom: null,
           streamed: false
@@ -566,7 +586,7 @@ export function generateAIResponse(
 
       console.log(`[Real-Time Pipeline] completed`);
     } else {
-      // PATH A: Normal non-real-time routing via capability-aware modelRouter + circuit breaker
+      // PATH A: Normal non-real-time routing via capability-aware modelRouter + Phase 4.3 model-driven function calling
       try {
         const genRes = await routeWithContext({
           requestedModel: modelProvider || 'auto',
@@ -580,6 +600,12 @@ export function generateAIResponse(
           memories: userMemories,
           languageInstruction: langInstruction,
           isSearchGrounded: false,
+          enableToolLoop: true,
+          toolContext: {
+            userId: userId || null,
+            isGuest: !userId,
+            conversationId: conversationId || null
+          },
           stream,
           onToken: wrappedOnToken,
           signal
