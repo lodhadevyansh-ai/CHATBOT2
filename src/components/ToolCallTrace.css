@@ -169,7 +169,24 @@
   opacity: 0.8;
 }
 
+.agent-profile-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+}
+
 @media (prefers-color-scheme: dark) {
+  .agent-profile-badge {
+    background: rgba(129, 140, 248, 0.18);
+    color: #c7d2fe;
+  }
   .tool-trace-container {
     background: rgba(255, 255, 255, 0.04);
     border-color: rgba(148, 163, 184, 0.22);

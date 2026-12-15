@@ -101,6 +101,7 @@ export async function runToolCallingLoop({
   executionId = undefined,
   executionLimits = null,
   serverLimits = loadExecutionLimits(),
+  profileAllowList = null,
   requestedAllowList = null,
   onEvent = null,
   modelConfig = null,
@@ -112,13 +113,22 @@ export async function runToolCallingLoop({
     ...(Number.isInteger(maxRounds) ? { maxSteps: maxRounds } : {})
   };
 
+  // Combine server-side global allow-list and server-side agent profile allow-list via intersection
+  let effectiveServerAllowList = serverLimits?.serverToolAllowList || null;
+  if (Array.isArray(profileAllowList)) {
+    const profileSet = new Set(profileAllowList.map((n) => String(n).trim()).filter(Boolean));
+    effectiveServerAllowList = effectiveServerAllowList
+      ? effectiveServerAllowList.filter((n) => profileSet.has(n))
+      : Array.from(profileSet);
+  }
+
   const { allowedToolNames, toolDefinitions } = enableTools && registry
     ? resolveAllowedTools({
         registry,
         userId: toolContext?.userId || null,
         isGuest: Boolean(toolContext?.isGuest || !toolContext?.userId),
         grantedScopes: toolContext?.grantedScopes || null,
-        serverAllowList: serverLimits?.serverToolAllowList || null,
+        serverAllowList: effectiveServerAllowList,
         requestedAllowList
       })
     : { allowedToolNames: new Set(), toolDefinitions: [] };

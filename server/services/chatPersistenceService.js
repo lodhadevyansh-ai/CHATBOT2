@@ -48,7 +48,8 @@ export function formatPersistedMessage(doc) {
         ? { toolTrace: doc.toolTrace }
         : {}),
       ...(doc.executionStatus ? { executionStatus: doc.executionStatus } : {}),
-      ...(doc.terminationReason ? { terminationReason: doc.terminationReason } : {})
+      ...(doc.terminationReason ? { terminationReason: doc.terminationReason } : {}),
+      ...(doc.agentProfile ? { agentProfile: doc.agentProfile } : {})
     };
   }
   return {
@@ -159,7 +160,8 @@ export async function persistMessagePairAtomic(
     citations = [],
     toolTrace = [],
     executionStatus = null,
-    terminationReason = null
+    terminationReason = null,
+    agentProfile = null
   },
   deps = {}
 ) {
@@ -292,7 +294,8 @@ export async function persistMessagePairAtomic(
           ...(normalizedCitations ? { citations: normalizedCitations } : {}),
           ...(normalizedToolTrace ? { toolTrace: normalizedToolTrace } : {}),
           ...(executionStatus ? { executionStatus } : {}),
-          ...(terminationReason ? { terminationReason } : {})
+          ...(terminationReason ? { terminationReason } : {}),
+          ...(agentProfile ? { agentProfile } : {})
         },
         { session }
       );
@@ -370,7 +373,8 @@ export async function persistMessagePairAtomic(
         ...(normalizedCitations ? { citations: normalizedCitations } : {}),
         ...(normalizedToolTrace ? { toolTrace: normalizedToolTrace } : {}),
         ...(executionStatus ? { executionStatus } : {}),
-        ...(terminationReason ? { terminationReason } : {})
+        ...(terminationReason ? { terminationReason } : {}),
+        ...(agentProfile ? { agentProfile } : {})
       });
       createdMessageIds.push(assistantDoc._id);
 

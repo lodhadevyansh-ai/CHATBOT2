@@ -110,6 +110,11 @@ const messageSchema = new mongoose.Schema(
       default: null,
       maxlength: 100
     },
+    agentProfile: {
+      type: String,
+      default: null,
+      maxlength: 40
+    },
     legacyId: {
       type: String,
       default: undefined
