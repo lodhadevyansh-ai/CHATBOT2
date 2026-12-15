@@ -271,3 +271,150 @@ export function estimateUsageCost({
 }
 
 export const defaultExecutionLimits = loadExecutionLimits();
+
+/**
+ * Phase 4.6: Deep Research Server-Controlled Limits
+ *
+ * Always bounded by the lower of the global Phase 4.4 execution limits and
+ * deep-research-specific caps. Never allows client requests to raise limits.
+ */
+export const DEEP_RESEARCH_LIMIT_DEFAULTS = Object.freeze({
+  maxPlanningCalls: 1,
+  maxSearchQueries: 4,
+  maxSearchResults: 12,
+  maxFetchedSources: 5,
+  maxConcurrentSearches: 2,
+  maxConcurrentFetches: 2,
+  maxRedirects: 3,
+  fetchTimeoutMs: 8_000,
+  maxPageBytes: 512 * 1024, // 512 KB
+  maxExtractedCharsPerSource: 6_000,
+  maxTotalExtractedChars: 24_000,
+  maxSourceSummaries: 5,
+  maxSynthesisCalls: 1,
+  maxWallClockMs: 45_000,
+  maxCostUsd: 0.1
+});
+
+export const DEEP_RESEARCH_LIMIT_BOUNDS = Object.freeze({
+  maxPlanningCalls: { min: 1, max: 2 },
+  maxSearchQueries: { min: 1, max: 8 },
+  maxSearchResults: { min: 1, max: 30 },
+  maxFetchedSources: { min: 1, max: 10 },
+  maxConcurrentSearches: { min: 1, max: 4 },
+  maxConcurrentFetches: { min: 1, max: 4 },
+  maxRedirects: { min: 0, max: 5 },
+  fetchTimeoutMs: { min: 500, max: 20_000 },
+  maxPageBytes: { min: 4096, max: 2 * 1024 * 1024 },
+  maxExtractedCharsPerSource: { min: 500, max: 20_000 },
+  maxTotalExtractedChars: { min: 1000, max: 60_000 },
+  maxSourceSummaries: { min: 1, max: 10 },
+  maxSynthesisCalls: { min: 1, max: 2 },
+  maxWallClockMs: { min: 1000, max: 300_000 },
+  maxCostUsd: { min: 0, max: 10 }
+});
+
+function parseDomainListEnv(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  return raw
+    .split(',')
+    .map((d) => d.trim().toLowerCase().replace(/^\.+|\.+$/g, ''))
+    .filter(Boolean);
+}
+
+export function loadDeepResearchLimits(env = process.env, globalLimits = loadExecutionLimits(env)) {
+  const maxWallClockMs = Math.min(
+    globalLimits.maxWallClockMs,
+    parseBoundedInt(
+      env.DEEP_RESEARCH_MAX_WALL_CLOCK_MS,
+      DEEP_RESEARCH_LIMIT_DEFAULTS.maxWallClockMs,
+      DEEP_RESEARCH_LIMIT_BOUNDS.maxWallClockMs
+    )
+  );
+  const maxCostUsd = Math.min(
+    globalLimits.maxCostUsd,
+    parseBoundedFloat(
+      env.DEEP_RESEARCH_MAX_COST_USD,
+      DEEP_RESEARCH_LIMIT_DEFAULTS.maxCostUsd,
+      DEEP_RESEARCH_LIMIT_BOUNDS.maxCostUsd
+    )
+  );
+  const maxSearchQueries = parseBoundedInt(
+    env.DEEP_RESEARCH_MAX_QUERIES,
+    DEEP_RESEARCH_LIMIT_DEFAULTS.maxSearchQueries,
+    DEEP_RESEARCH_LIMIT_BOUNDS.maxSearchQueries
+  );
+  const maxFetchedSources = parseBoundedInt(
+    env.DEEP_RESEARCH_MAX_SOURCES,
+    DEEP_RESEARCH_LIMIT_DEFAULTS.maxFetchedSources,
+    DEEP_RESEARCH_LIMIT_BOUNDS.maxFetchedSources
+  );
+
+  return Object.freeze({
+    maxPlanningCalls: DEEP_RESEARCH_LIMIT_DEFAULTS.maxPlanningCalls,
+    maxSearchQueries,
+    maxSearchResults: parseBoundedInt(
+      env.DEEP_RESEARCH_MAX_RESULTS,
+      DEEP_RESEARCH_LIMIT_DEFAULTS.maxSearchResults,
+      DEEP_RESEARCH_LIMIT_BOUNDS.maxSearchResults
+    ),
+    maxFetchedSources,
+    maxConcurrentSearches: parseBoundedInt(
+      env.DEEP_RESEARCH_MAX_CONCURRENT_SEARCHES,
+      DEEP_RESEARCH_LIMIT_DEFAULTS.maxConcurrentSearches,
+      DEEP_RESEARCH_LIMIT_BOUNDS.maxConcurrentSearches
+    ),
+    maxConcurrentFetches: parseBoundedInt(
+      env.DEEP_RESEARCH_MAX_CONCURRENT_FETCHES,
+      DEEP_RESEARCH_LIMIT_DEFAULTS.maxConcurrentFetches,
+      DEEP_RESEARCH_LIMIT_BOUNDS.maxConcurrentFetches
+    ),
+    maxRedirects: parseBoundedInt(
+      env.DEEP_RESEARCH_MAX_REDIRECTS,
+      DEEP_RESEARCH_LIMIT_DEFAULTS.maxRedirects,
+      DEEP_RESEARCH_LIMIT_BOUNDS.maxRedirects
+    ),
+    fetchTimeoutMs: Math.min(
+      maxWallClockMs,
+      parseBoundedInt(
+        env.DEEP_RESEARCH_FETCH_TIMEOUT_MS,
+        DEEP_RESEARCH_LIMIT_DEFAULTS.fetchTimeoutMs,
+        DEEP_RESEARCH_LIMIT_BOUNDS.fetchTimeoutMs
+      )
+    ),
+    maxPageBytes: parseBoundedInt(
+      env.DEEP_RESEARCH_MAX_PAGE_BYTES,
+      DEEP_RESEARCH_LIMIT_DEFAULTS.maxPageBytes,
+      DEEP_RESEARCH_LIMIT_BOUNDS.maxPageBytes
+    ),
+    maxExtractedCharsPerSource: parseBoundedInt(
+      env.DEEP_RESEARCH_MAX_CHARS_PER_SOURCE,
+      DEEP_RESEARCH_LIMIT_DEFAULTS.maxExtractedCharsPerSource,
+      DEEP_RESEARCH_LIMIT_BOUNDS.maxExtractedCharsPerSource
+    ),
+    maxTotalExtractedChars: parseBoundedInt(
+      env.DEEP_RESEARCH_MAX_TOTAL_CHARS,
+      DEEP_RESEARCH_LIMIT_DEFAULTS.maxTotalExtractedChars,
+      DEEP_RESEARCH_LIMIT_BOUNDS.maxTotalExtractedChars
+    ),
+    maxSourceSummaries: Math.min(
+      maxFetchedSources,
+      parseBoundedInt(
+        env.DEEP_RESEARCH_MAX_SUMMARIES,
+        DEEP_RESEARCH_LIMIT_DEFAULTS.maxSourceSummaries,
+        DEEP_RESEARCH_LIMIT_BOUNDS.maxSourceSummaries
+      )
+    ),
+    maxSynthesisCalls: DEEP_RESEARCH_LIMIT_DEFAULTS.maxSynthesisCalls,
+    maxWallClockMs,
+    maxCostUsd,
+    maxSteps: globalLimits.maxSteps,
+    maxToolCalls: globalLimits.maxToolCalls,
+    unknownPricingMaxTokens: globalLimits.unknownPricingMaxTokens,
+    strictCostEnforcement: globalLimits.strictCostEnforcement,
+    allowedDomains: Object.freeze(parseDomainListEnv(env.DEEP_RESEARCH_ALLOWED_DOMAINS)),
+    blockedDomains: Object.freeze(parseDomainListEnv(env.DEEP_RESEARCH_BLOCKED_DOMAINS))
+  });
+}
+
+export const defaultDeepResearchLimits = loadDeepResearchLimits();
