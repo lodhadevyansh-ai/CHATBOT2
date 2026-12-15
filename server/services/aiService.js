@@ -38,6 +38,10 @@ async function routeWithContext({
   tools = null,
   enableToolLoop = false,
   toolContext = null,
+  executionId = undefined,
+  executionLimits = null,
+  requestedAllowList = null,
+  onExecutionEvent = null,
   stream = false,
   onToken = null,
   signal = null
@@ -69,7 +73,11 @@ async function routeWithContext({
       stream,
       onToken,
       signal,
-      estimatedTokens: ctx.meta.estimatedTokens
+      estimatedTokens: ctx.meta.estimatedTokens,
+      executionId,
+      executionLimits,
+      requestedAllowList,
+      onEvent: onExecutionEvent
     });
   }
 
@@ -337,7 +345,12 @@ export function generateAIResponse(
     conversationId = null,
     documentScope = 'global',
     documentIds = [],
-    ragRetrievalFn = retrieveChatDocumentContext
+    ragRetrievalFn = retrieveChatDocumentContext,
+    executionId = undefined,
+    guestId = null,
+    executionLimits = null,
+    requestedAllowList = null,
+    onExecutionEvent = null
   } = options || {};
   let streamedAnyChunk = false;
   const wrappedOnToken = typeof onToken === 'function'
@@ -603,9 +616,14 @@ export function generateAIResponse(
           enableToolLoop: true,
           toolContext: {
             userId: userId || null,
+            guestId: guestId || null,
             isGuest: !userId,
             conversationId: conversationId || null
           },
+          executionId,
+          executionLimits,
+          requestedAllowList,
+          onExecutionEvent,
           stream,
           onToken: wrappedOnToken,
           signal
@@ -616,7 +634,12 @@ export function generateAIResponse(
           model: genRes.model || null,
           usage: genRes.usage || null,
           fallbackFrom: genRes.fallbackFrom ?? null,
-          streamed: Boolean(genRes.streamed)
+          streamed: Boolean(genRes.streamed),
+          executionId: genRes.executionId || executionId || null,
+          executionStatus: genRes.executionStatus || 'completed',
+          terminationReason: genRes.terminationReason || null,
+          costEstimate: genRes.costEstimate || null,
+          toolTrace: Array.isArray(genRes.toolTrace) ? genRes.toolTrace : []
         };
         responseSource = genRes.fallbackFrom
           ? `${genRes.provider}:${genRes.model} (Fallback from ${genRes.fallbackFrom})`

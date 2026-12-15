@@ -15,6 +15,12 @@
       "gemini-flash-latest": "Gemini Flash Latest",
       "gemini-pro-latest": "Gemini Pro Latest"
     },
+    "pricing": {
+      "gemini-3.6-flash": { "inputPer1M": 0.15, "outputPer1M": 0.60 },
+      "gemini-3.5-flash": { "inputPer1M": 0.15, "outputPer1M": 0.60 },
+      "gemini-flash-latest": { "inputPer1M": 0.10, "outputPer1M": 0.40 },
+      "gemini-pro-latest": { "inputPer1M": 1.25, "outputPer1M": 5.00 }
+    },
     "restFallbackModel": "gemini-3.6-flash",
     "timeoutMs": 6000,
     "maxContextTokens": 128000,
@@ -36,6 +42,9 @@
     ],
     "modelLabels": {
       "gpt-4o-mini": "GPT-4o Mini"
+    },
+    "pricing": {
+      "gpt-4o-mini": { "inputPer1M": 0.15, "outputPer1M": 0.60 }
     },
     "maxContextTokens": 128000,
     "capabilities": {
@@ -61,6 +70,10 @@
       "llama-3.3-70b-versatile": "Llama 3.3 70B Versatile",
       "llama-3.1-8b-instant": "Llama 3.1 8B Instant"
     },
+    "pricing": {
+      "llama-3.3-70b-versatile": { "inputPer1M": 0.59, "outputPer1M": 0.79 },
+      "llama-3.1-8b-instant": { "inputPer1M": 0.05, "outputPer1M": 0.08 }
+    },
     "baseURL": "https://api.groq.com/openai/v1",
     "maxContextTokens": 32768,
     "capabilities": {
@@ -81,6 +94,9 @@
     ],
     "modelLabels": {
       "meta-llama/llama-3.3-70b-instruct:free": "Llama 3.3 70B Instruct (Free)"
+    },
+    "pricing": {
+      "meta-llama/llama-3.3-70b-instruct:free": { "inputPer1M": 0, "outputPer1M": 0 }
     },
     "endpoint": "https://openrouter.ai/api/v1/chat/completions",
     "timeoutMs": 6000,

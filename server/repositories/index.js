@@ -8,4 +8,5 @@ export { MemoryRepo } from './MemoryRepo.js';
 export { AnalyticsEventRepo } from './AnalyticsEventRepo.js';
 export { PasswordResetTokenRepo } from './PasswordResetTokenRepo.js';
 export { RefreshTokenRepo } from './RefreshTokenRepo.js';
+export { ToolExecutionLogRepo } from './ToolExecutionLogRepo.js';
 export { DuplicateKeyError, RepositoryError, translateMongoError } from './errors.js';

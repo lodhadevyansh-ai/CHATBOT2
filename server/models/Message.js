@@ -21,6 +21,25 @@ const messageCitationSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const messageToolTraceSchema = new mongoose.Schema(
+  {
+    toolCallId: { type: String, required: true, trim: true, maxlength: 128 },
+    toolName: { type: String, required: true, trim: true, maxlength: 100 },
+    description: { type: String, default: '', maxlength: 200 },
+    status: {
+      type: String,
+      enum: ['requested', 'running', 'succeeded', 'failed', 'rejected', 'timed_out', 'cancelled'],
+      required: true
+    },
+    durationMs: { type: Number, default: null, min: 0 },
+    argsSummary: { type: String, default: '', maxlength: 300 },
+    resultSummary: { type: String, default: '', maxlength: 300 },
+    errorCategory: { type: String, default: null, maxlength: 100 },
+    errorMessage: { type: String, default: null, maxlength: 240 }
+  },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     conversationId: {
@@ -76,6 +95,20 @@ const messageSchema = new mongoose.Schema(
     citations: {
       type: [messageCitationSchema],
       default: undefined
+    },
+    toolTrace: {
+      type: [messageToolTraceSchema],
+      default: undefined
+    },
+    executionStatus: {
+      type: String,
+      default: null,
+      maxlength: 40
+    },
+    terminationReason: {
+      type: String,
+      default: null,
+      maxlength: 100
     },
     legacyId: {
       type: String,
