@@ -1,77 +1,59 @@
-import { describe, it, beforeEach, afterEach } from 'node:test';
+import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { executeToolIfMatched } from '../server/services/toolsService.js';
+import fs from 'fs';
+import path from 'path';
+import { runToolCallingLoop } from '../server/ai/toolCallLoop.js';
+import { toolRegistry } from '../server/tools/registry.js';
 
-describe('Tool-Router Regression Tests (toolsService.js)', () => {
-  const originalFetch = globalThis.fetch;
+describe('Tool-Router Regression Tests (Phase 4.3: Keyword Router Removed)', () => {
+  it('confirms legacy keyword router server/services/toolsService.js has been deleted', () => {
+    const legacyPath = path.resolve(process.cwd(), 'server/services/toolsService.js');
+    assert.equal(fs.existsSync(legacyPath), false);
+  });
 
-  beforeEach(() => {
-    // Mock global fetch so no external network calls are made during tests
-    globalThis.fetch = async (url) => {
-      if (String(url).includes('wttr.in')) {
+  it('never executes any tool for ordinary conversational probe prompts unless the model explicitly emits a tool call', async () => {
+    const probePrompts = [
+      'Tell me something interesting.',
+      'Explain how photosynthesis works.',
+      'What is the difference between supervised and unsupervised learning?',
+      'Write a short motivational paragraph.',
+      'Explain recursion with an example.',
+      'What is the capital of Japan?',
+      'What is the current Bitcoin price?'
+    ];
+
+    let toolExecutions = 0;
+    const spyRegistry = {
+      getToolDefinitions: (ctx) => toolRegistry.getToolDefinitions(ctx),
+      async execute(...args) {
+        toolExecutions += 1;
+        return toolRegistry.execute(...args);
+      }
+    };
+
+    const mockRouter = {
+      async routeAndGenerate({ messages }) {
+        const lastUser = messages[messages.length - 1]?.content || '';
         return {
-          ok: true,
-          async json() {
-            return {
-              current_condition: [
-                {
-                  weatherDesc: [{ value: 'Clear' }],
-                  temp_C: '22',
-                  temp_F: '72',
-                  FeelsLikeC: '21',
-                  humidity: '40',
-                  windspeedKmph: '10'
-                }
-              ],
-              nearest_area: [
-                {
-                  areaName: [{ value: 'London' }],
-                  country: [{ value: 'United Kingdom' }]
-                }
-              ]
-            };
-          }
+          text: `Normal LLM answer for: ${lastUser}`,
+          provider: 'openai',
+          model: 'gpt-4o-mini',
+          usage: { promptTokens: 10, completionTokens: 10, totalTokens: 20 }
         };
       }
-      throw new Error(`Unexpected network call in test: ${url}`);
     };
-  });
 
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
+    for (const prompt of probePrompts) {
+      const res = await runToolCallingLoop({
+        router: mockRouter,
+        registry: spyRegistry,
+        messages: [{ role: 'user', content: prompt }],
+        toolContext: { isGuest: true }
+      });
+      assert.match(res.text, /Normal LLM answer/);
+      assert.deepEqual(res.toolCallsExecuted, []);
+    }
 
-  it('no longer triggers mock Crypto tool on "Tell me something interesting." (F-01 resolved in Phase 4.2)', async () => {
-    const result = await executeToolIfMatched('Tell me something interesting.');
-    assert.equal(result, null);
-  });
-
-  it('routes "What is the weather today?" to the weather tool (using mocked fetch)', async () => {
-    const result = await executeToolIfMatched('What is the weather today?');
-    assert.ok(typeof result === 'string');
-    assert.match(result, /Weather Report/i);
-    assert.match(result, /22°C/);
-  });
-
-  it('documents current calculator routing for "Calculate 25 multiplied by 4." vs "multiply 25 by 4"', async () => {
-    // Current behavior: startsWith("calculate") strips non-math chars leaving "25   4.", triggering an invalid-expression error
-    const calcResult = await executeToolIfMatched('Calculate 25 multiplied by 4.');
-    assert.ok(typeof calcResult === 'string');
-    assert.match(calcResult, /Invalid math expression/i);
-
-    // Verbal multiply pattern computes 25 * 4 = 100
-    const verbalResult = await executeToolIfMatched('multiply 25 by 4');
-    assert.ok(typeof verbalResult === 'string');
-    assert.match(verbalResult, /\*\*100\*\*/);
-  });
-
-  it('returns null (falls through to LLM) for "Explain how Python dictionaries work."', async () => {
-    const result = await executeToolIfMatched('Explain how Python dictionaries work.');
-    assert.equal(result, null);
-  });
-
-  it('no longer returns static mock output (F-02) for "What is the current Bitcoin price?" (Phase 4.2)', async () => {
-    const result = await executeToolIfMatched('What is the current Bitcoin price?');
-    assert.equal(result, null);
+    assert.equal(toolExecutions, 0);
   });
 });

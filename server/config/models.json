@@ -23,7 +23,7 @@
       "search": true,
       "searchGrounding": true,
       "longContext": true,
-      "tools": false,
+      "tools": true,
       "streaming": true
     }
   },
@@ -43,7 +43,7 @@
       "search": false,
       "searchGrounding": false,
       "longContext": true,
-      "tools": false,
+      "tools": true,
       "streaming": true
     }
   },
@@ -68,7 +68,7 @@
       "search": false,
       "searchGrounding": false,
       "longContext": false,
-      "tools": false,
+      "tools": true,
       "streaming": true
     }
   },

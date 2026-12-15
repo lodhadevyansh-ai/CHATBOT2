@@ -1,9 +1,9 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'fs';
+import path from 'path';
 
 let toolRegistry;
-let executeToolIfMatched;
-let CAPABILITIES_HELP_TEXT;
 
 const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -15,10 +15,6 @@ describe('Phase 4.2: Mock Tool Removal & Genuine Local Utility Registry Integrat
 
     const regMod = await import('../server/tools/registry.js');
     toolRegistry = regMod.toolRegistry;
-
-    const svcMod = await import('../server/services/toolsService.js');
-    executeToolIfMatched = svcMod.executeToolIfMatched;
-    CAPABILITIES_HELP_TEXT = svcMod.CAPABILITIES_HELP_TEXT;
   });
 
   // =========================================================================
@@ -180,36 +176,12 @@ describe('Phase 4.2: Mock Tool Removal & Genuine Local Utility Registry Integrat
   });
 
   // =========================================================================
-  // 3. Legacy Router Regression Tests (Removed Mock Tools Must Return null)
+  // 3. Legacy Keyword Router Removal Verification (Completed in Phase 4.3)
   // =========================================================================
-  describe('Legacy Router (executeToolIfMatched) Mock Removal Regression', () => {
-    it('returns null for all 7 removed mock tool prompts instead of returning fabricated output', async () => {
-      const removedMockPrompts = [
-        'Tell me something interesting.',
-        'What is the current Bitcoin price?',
-        'price of ethereum',
-        'movie Inception',
-        'book 1984',
-        'stopwatch',
-        'regex test email',
-        'shorten https://github.com/nodejs/node',
-        'image search mountains'
-      ];
-
-      for (const prompt of removedMockPrompts) {
-        const res = await executeToolIfMatched(prompt);
-        assert.equal(res, null, `Prompt "${prompt}" must return null after mock tool removal, got: ${res}`);
-      }
-    });
-
-    it('does not advertise removed mock tools in CAPABILITIES_HELP_TEXT', () => {
-      for (const label of ['Crypto Tracker', 'Movie Search', 'Book Search', 'Stopwatch', 'Regex Tester', 'URL Shortener', 'Image Search']) {
-        assert.equal(
-          CAPABILITIES_HELP_TEXT.includes(label),
-          false,
-          `CAPABILITIES_HELP_TEXT should not advertise removed mock tool "${label}"`
-        );
-      }
+  describe('Legacy Keyword Router Removal', () => {
+    it('confirms legacy server/services/toolsService.js has been removed', () => {
+      const legacyPath = path.resolve(process.cwd(), 'server/services/toolsService.js');
+      assert.equal(fs.existsSync(legacyPath), false, 'Legacy toolsService.js should be removed in Phase 4.3');
     });
   });
 });
