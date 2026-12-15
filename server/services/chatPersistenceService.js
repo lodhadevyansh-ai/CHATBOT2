@@ -43,7 +43,12 @@ export function formatPersistedMessage(doc) {
       usage: doc.usage ?? null,
       ...(Array.isArray(doc.citations) && doc.citations.length > 0
         ? { citations: doc.citations }
-        : {})
+        : {}),
+      ...(Array.isArray(doc.toolTrace) && doc.toolTrace.length > 0
+        ? { toolTrace: doc.toolTrace }
+        : {}),
+      ...(doc.executionStatus ? { executionStatus: doc.executionStatus } : {}),
+      ...(doc.terminationReason ? { terminationReason: doc.terminationReason } : {})
     };
   }
   return {
@@ -151,7 +156,10 @@ export async function persistMessagePairAtomic(
     fallbackFrom = null,
     latencyMs = null,
     usage = null,
-    citations = []
+    citations = [],
+    toolTrace = [],
+    executionStatus = null,
+    terminationReason = null
   },
   deps = {}
 ) {
@@ -266,6 +274,8 @@ export async function persistMessagePairAtomic(
 
       const normalizedCitations =
         Array.isArray(citations) && citations.length > 0 ? citations : undefined;
+      const normalizedToolTrace =
+        Array.isArray(toolTrace) && toolTrace.length > 0 ? toolTrace.slice(0, 50) : undefined;
 
       assistantDoc = await msgRepo.create(
         {
@@ -279,7 +289,10 @@ export async function persistMessagePairAtomic(
           generationId,
           latencyMs,
           usage,
-          ...(normalizedCitations ? { citations: normalizedCitations } : {})
+          ...(normalizedCitations ? { citations: normalizedCitations } : {}),
+          ...(normalizedToolTrace ? { toolTrace: normalizedToolTrace } : {}),
+          ...(executionStatus ? { executionStatus } : {}),
+          ...(terminationReason ? { terminationReason } : {})
         },
         { session }
       );
@@ -340,6 +353,8 @@ export async function persistMessagePairAtomic(
 
       const normalizedCitations =
         Array.isArray(citations) && citations.length > 0 ? citations : undefined;
+      const normalizedToolTrace =
+        Array.isArray(toolTrace) && toolTrace.length > 0 ? toolTrace.slice(0, 50) : undefined;
 
       assistantDoc = await msgRepo.create({
         conversationId: targetConv._id,
@@ -352,7 +367,10 @@ export async function persistMessagePairAtomic(
         generationId,
         latencyMs,
         usage,
-        ...(normalizedCitations ? { citations: normalizedCitations } : {})
+        ...(normalizedCitations ? { citations: normalizedCitations } : {}),
+        ...(normalizedToolTrace ? { toolTrace: normalizedToolTrace } : {}),
+        ...(executionStatus ? { executionStatus } : {}),
+        ...(terminationReason ? { terminationReason } : {})
       });
       createdMessageIds.push(assistantDoc._id);
 

@@ -4,7 +4,9 @@ import mongoose from 'mongoose';
 import { config } from '../config/index.js';
 import { isMongoConnected, getMongoStatus } from '../db/mongo.js';
 import { jsonReadFallback } from '../db/jsonFallback.js';
-import { ConversationRepo, MessageRepo, AttachmentRepo } from '../repositories/index.js';
+import { ConversationRepo, MessageRepo, AttachmentRepo, ToolExecutionLogRepo } from '../repositories/index.js';
+import { activeExecutions } from '../agents/activeExecutions.js';
+import { buildExecutionOwnerKey } from '../agents/executionContext.js';
 import Document from '../models/Document.js';
 import { normalizeDocumentScope } from '../rag/chatRetrievalService.js';
 import { requireAuth } from '../middleware/requireAuth.js';
@@ -98,7 +100,12 @@ function buildQAPairs(messages = [], attachmentMap = new Map()) {
         ...(hasAnswer && next.usage ? { usage: next.usage } : {}),
         ...(hasAnswer && Array.isArray(next.citations) && next.citations.length > 0
           ? { citations: next.citations }
-          : {})
+          : {}),
+        ...(hasAnswer && Array.isArray(next.toolTrace) && next.toolTrace.length > 0
+          ? { toolTrace: next.toolTrace }
+          : {}),
+        ...(hasAnswer && next.executionStatus ? { executionStatus: next.executionStatus } : {}),
+        ...(hasAnswer && next.terminationReason ? { terminationReason: next.terminationReason } : {})
       });
       if (hasAnswer) i += 1;
     } else if (m.role === 'assistant') {
@@ -301,7 +308,8 @@ router.post(
     targetLanguage: { type: 'string', maxLength: 32 },
     language: { type: 'string', maxLength: 32 },
     documentScope: { type: 'string', maxLength: 32 },
-    documentIds: { type: 'array', maxItems: 50 }
+    documentIds: { type: 'array', maxItems: 50 },
+    allowedTools: { type: 'array', maxItems: 30 }
   }),
   async (req, res) => {
     const io = req.app.get('io');
@@ -317,7 +325,8 @@ router.post(
       targetLanguage,
       language,
       documentScope,
-      documentIds
+      documentIds,
+      allowedTools
     } = req.body;
     const generationId =
       typeof idempotencyKey === 'string' && idempotencyKey.trim()
@@ -397,7 +406,15 @@ router.post(
           requestedProvider: provider || null,
           conversationId: conversationId || null,
           documentScope: req.isGuest ? 'none' : resolvedDocScope,
-          documentIds: Array.isArray(documentIds) ? documentIds : []
+          documentIds: Array.isArray(documentIds) ? documentIds : [],
+          executionId: generationId,
+          guestId: req.isGuest ? req.guestId : null,
+          requestedAllowList: Array.isArray(allowedTools) ? allowedTools : null,
+          onExecutionEvent: (evt) => {
+            if (io && userRoom) {
+              io.to(userRoom).emit('agent:progress', evt);
+            }
+          }
         }
       );
 
@@ -410,6 +427,11 @@ router.post(
       const actualModel = result?.model ?? null;
       const actualUsage = result?.usage ?? null;
       const validatedCitations = req.isGuest ? [] : (Array.isArray(result?.citations) ? result.citations : []);
+      const toolTrace = Array.isArray(result?.toolTrace) ? result.toolTrace : [];
+      const executionId = result?.executionId || generationId;
+      const executionStatus = result?.executionStatus || 'completed';
+      const terminationReason = result?.terminationReason || null;
+      const costEstimate = result?.costEstimate || null;
       const fallbackFrom = result?.fallbackFrom ?? null;
       const generationSucceeded = Boolean(actualProvider);
 
@@ -429,7 +451,10 @@ router.post(
             fallbackFrom,
             latencyMs,
             usage: actualUsage,
-            citations: validatedCitations
+            citations: validatedCitations,
+            toolTrace,
+            executionStatus,
+            terminationReason
           });
         } catch (persistErr) {
           console.error('Error persisting chat messages:', persistErr?.code || 'PERSISTENCE_ERROR');
@@ -486,6 +511,11 @@ router.post(
         pendingMemories: pendingMemories,
         totalMemoriesCount: userMemories.length,
         generationId,
+        executionId,
+        executionStatus,
+        terminationReason,
+        costEstimate,
+        toolTrace,
         provider: actualProvider,
         model: actualModel,
         usage: actualUsage,
@@ -531,7 +561,8 @@ router.post(
     targetLanguage: { type: 'string', maxLength: 32 },
     language: { type: 'string', maxLength: 32 },
     documentScope: { type: 'string', maxLength: 32 },
-    documentIds: { type: 'array', maxItems: 50 }
+    documentIds: { type: 'array', maxItems: 50 },
+    allowedTools: { type: 'array', maxItems: 30 }
   }),
   async (req, res) => {
     const io = req.app.get('io');
@@ -547,7 +578,8 @@ router.post(
       targetLanguage,
       language,
       documentScope,
-      documentIds
+      documentIds,
+      allowedTools
     } = req.body;
     const generationId =
       typeof idempotencyKey === 'string' && idempotencyKey.trim()
@@ -638,6 +670,7 @@ router.post(
 
     sendEvent('start', {
       generationId,
+      executionId: generationId,
       requestedModel: model || 'auto',
       timestamp: new Date().toISOString()
     });
@@ -691,6 +724,17 @@ router.post(
           conversationId: conversationId || null,
           documentScope: req.isGuest ? 'none' : resolvedDocScope,
           documentIds: Array.isArray(documentIds) ? documentIds : [],
+          executionId: generationId,
+          guestId: req.isGuest ? req.guestId : null,
+          requestedAllowList: Array.isArray(allowedTools) ? allowedTools : null,
+          onExecutionEvent: (evt) => {
+            if (!closed && !abortController.signal.aborted) {
+              sendEvent('progress', evt);
+            }
+            if (io && userRoom) {
+              io.to(userRoom).emit('agent:progress', evt);
+            }
+          },
           onToken: (delta) => {
             if (closed || abortController.signal.aborted) return;
             streamedText += delta;
@@ -716,6 +760,11 @@ router.post(
       const actualModel = result?.model ?? null;
       const actualUsage = result?.usage ?? null;
       const validatedCitations = req.isGuest ? [] : (Array.isArray(result?.citations) ? result.citations : []);
+      const toolTrace = Array.isArray(result?.toolTrace) ? result.toolTrace : [];
+      const executionId = result?.executionId || generationId;
+      const executionStatus = result?.executionStatus || 'completed';
+      const terminationReason = result?.terminationReason || null;
+      const costEstimate = result?.costEstimate || null;
       const fallbackFrom = result?.fallbackFrom ?? null;
       const streamed = Boolean(result?.streamed);
       const generationSucceeded = Boolean(actualProvider);
@@ -735,7 +784,10 @@ router.post(
           fallbackFrom,
           latencyMs,
           usage: actualUsage,
-          citations: validatedCitations
+          citations: validatedCitations,
+          toolTrace,
+          executionStatus,
+          terminationReason
         });
       }
 
@@ -763,6 +815,11 @@ router.post(
 
       const metaPayload = {
         generationId,
+        executionId,
+        executionStatus,
+        terminationReason,
+        costEstimate,
+        toolTrace,
         provider: actualProvider,
         model: actualModel,
         usage: actualUsage,
@@ -838,6 +895,83 @@ router.post(
     }
   }
 );
+
+// POST /api/chat/executions/:executionId/cancel - Ownership-verified cancellation of an active agent execution (Phase 4.4)
+router.post('/executions/:executionId/cancel', optionalAuth, (req, res) => {
+  const executionId = typeof req.params.executionId === 'string' ? req.params.executionId.trim() : '';
+  if (!executionId || executionId.length > 128) {
+    return res.status(400).json({ error: 'Invalid execution ID.' });
+  }
+
+  const ownerKey = buildExecutionOwnerKey({
+    userId: req.isGuest ? null : req.user?.id,
+    guestId: req.isGuest ? req.guestId : null,
+    isGuest: Boolean(req.isGuest)
+  });
+
+  const result = activeExecutions.cancel({
+    executionId,
+    ownerKey,
+    reason: 'user_cancelled'
+  });
+
+  if (result.status === 'forbidden') {
+    return res.status(403).json({
+      error: 'You are not authorized to cancel this execution.',
+      executionId,
+      status: 'forbidden'
+    });
+  }
+
+  if (result.status === 'not_found') {
+    return res.status(404).json({
+      error: 'Active execution not found or already completed.',
+      executionId,
+      status: 'not_found'
+    });
+  }
+
+  return res.json({
+    ok: true,
+    executionId: result.executionId,
+    status: result.status
+  });
+});
+
+// GET /api/chat/executions/:executionId/audit - Retrieve user-scoped tool execution audit log (Phase 4.4)
+router.get('/executions/:executionId/audit', requireAuth, async (req, res) => {
+  const executionId = typeof req.params.executionId === 'string' ? req.params.executionId.trim() : '';
+  if (!executionId || executionId.length > 128) {
+    return res.status(400).json({ error: 'Invalid execution ID.' });
+  }
+
+  try {
+    const logs = await ToolExecutionLogRepo.findByExecutionIdForUser(executionId, req.user.id);
+    return res.json({
+      executionId,
+      logs: logs.map((entry) => ({
+        id: entry._id ? entry._id.toString() : undefined,
+        executionId: entry.executionId,
+        conversationId: entry.conversationId ? entry.conversationId.toString() : null,
+        toolName: entry.toolName,
+        toolCallId: entry.toolCallId,
+        provider: entry.provider,
+        model: entry.model,
+        status: entry.status,
+        startedAt: entry.startedAt,
+        completedAt: entry.completedAt,
+        durationMs: entry.durationMs,
+        argsSummary: entry.argsSummary,
+        resultSummary: entry.resultSummary,
+        errorCategory: entry.errorCategory,
+        terminationReason: entry.terminationReason
+      }))
+    });
+  } catch (err) {
+    console.error('Error retrieving tool audit logs:', err?.code || 'AUDIT_READ_ERROR');
+    return res.status(500).json({ error: 'Failed to retrieve tool execution audit log.' });
+  }
+});
 
 // --- AI Memory CRUD Endpoints (strictly authenticated; identity derived from JWT only) ---
 

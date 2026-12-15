@@ -127,18 +127,34 @@ export function reconcilePersistedMessages(
           : Array.isArray(metadata?.citations) && metadata.citations.length > 0
             ? metadata.citations
             : undefined;
+      const resolvedToolTrace =
+        Array.isArray(assistantMessage?.toolTrace) && assistantMessage.toolTrace.length > 0
+          ? assistantMessage.toolTrace
+          : Array.isArray(metadata?.toolTrace) && metadata.toolTrace.length > 0
+            ? metadata.toolTrace
+            : Array.isArray(msg.toolTrace) && msg.toolTrace.length > 0
+              ? msg.toolTrace
+              : undefined;
+      const resolvedExecutionStatus =
+        assistantMessage?.executionStatus || metadata?.executionStatus || msg.executionStatus || null;
+      const resolvedTerminationReason =
+        assistantMessage?.terminationReason || metadata?.terminationReason || msg.terminationReason || null;
       return {
         ...msg,
         ...(persistedAssistantId ? { id: persistedAssistantId } : {}),
         message: finalResponse,
         isStreaming: false,
-        stopped: false,
+        stopped: resolvedExecutionStatus === 'cancelled',
         ...(resolvedCitations ? { citations: resolvedCitations } : {}),
+        ...(resolvedToolTrace ? { toolTrace: resolvedToolTrace } : {}),
+        ...(resolvedExecutionStatus ? { executionStatus: resolvedExecutionStatus } : {}),
+        ...(resolvedTerminationReason ? { terminationReason: resolvedTerminationReason } : {}),
         ...(metadata.provider ? { provider: metadata.provider } : {}),
         ...(metadata.model ? { model: metadata.model } : {}),
         ...(metadata.usage !== undefined ? { usage: metadata.usage } : {}),
         ...(metadata.fallbackFrom ? { fallbackFrom: metadata.fallbackFrom } : {}),
-        ...(metadata.generationId ? { generationId: metadata.generationId } : {})
+        ...(metadata.generationId ? { generationId: metadata.generationId } : {}),
+        ...(metadata.executionId ? { executionId: metadata.executionId } : {})
       };
     }
 
@@ -157,12 +173,38 @@ export function markMessageStopped(messages, messageId) {
       return acc;
     }
     if (!msg.message || msg.message === '__loading__') {
+      if (Array.isArray(msg.toolTrace) && msg.toolTrace.length > 0) {
+        acc.push({
+          ...msg,
+          message: '',
+          isStreaming: false,
+          stopped: true,
+          executionStatus: 'cancelled',
+          terminationReason: 'user_cancelled',
+          toolTrace: msg.toolTrace.map((t) =>
+            t.status === 'running' || t.status === 'requested'
+              ? { ...t, status: 'cancelled', errorMessage: t.errorMessage || 'Execution cancelled by user.' }
+              : t
+          )
+        });
+      }
       return acc;
     }
     acc.push({
       ...msg,
       isStreaming: false,
-      stopped: true
+      stopped: true,
+      executionStatus: 'cancelled',
+      terminationReason: 'user_cancelled',
+      ...(Array.isArray(msg.toolTrace)
+        ? {
+            toolTrace: msg.toolTrace.map((t) =>
+              t.status === 'running' || t.status === 'requested'
+                ? { ...t, status: 'cancelled', errorMessage: t.errorMessage || 'Execution cancelled by user.' }
+                : t
+            )
+          }
+        : {})
     });
     return acc;
   }, []);
@@ -181,6 +223,7 @@ export async function streamChatResponse({
   enableStreaming = true,
   fetchImpl = globalThis.fetch,
   onStart = null,
+  onProgress = null,
   onToken = null,
   onMetadata = null,
   onDone = null,
@@ -271,6 +314,8 @@ export async function streamChatResponse({
   const handleEvent = (eventName, payload) => {
     if (eventName === 'start') {
       if (typeof onStart === 'function') onStart(payload);
+    } else if (eventName === 'progress') {
+      if (typeof onProgress === 'function') onProgress(payload);
     } else if (eventName === 'token') {
       const delta = typeof payload?.delta === 'string' ? payload.delta : '';
       if (delta.length > 0) {

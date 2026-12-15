@@ -1,6 +1,8 @@
 import { Server } from 'socket.io';
 import { config } from '../config/index.js';
 import { resolveAuthenticatedUser } from '../middleware/requireAuth.js';
+import { activeExecutions } from '../agents/activeExecutions.js';
+import { buildExecutionOwnerKey } from '../agents/executionContext.js';
 
 export function getUserRoom(userId) {
   if (!userId || typeof userId !== 'string') return null;
@@ -267,6 +269,36 @@ export function setupSocketIO(httpServer, options = {}) {
         username: currentAuth.username,
         conversationId: validated.conversationId
       });
+    });
+
+    // Ownership-verified agent execution cancellation (Phase 4.4)
+    socket.on('execution:cancel', (data, ack) => {
+      if (!checkThrottle('execution:cancel', ack)) return;
+      if (!isPlainObject(data) || typeof data.executionId !== 'string' || !data.executionId.trim() || data.executionId.length > 128) {
+        const errMsg = 'A valid executionId is required to cancel an execution.';
+        socket.emit('socket:error', { event: 'execution:cancel', error: errMsg });
+        if (typeof ack === 'function') ack({ ok: false, error: errMsg });
+        return;
+      }
+
+      const currentAuth = socket.data.auth;
+      if (!currentAuth || currentAuth.isGuest || !currentAuth.userId) {
+        const errMsg = 'Authentication is required to cancel executions over Socket.IO.';
+        socket.emit('socket:error', { event: 'execution:cancel', error: errMsg });
+        if (typeof ack === 'function') ack({ ok: false, error: errMsg });
+        return;
+      }
+
+      const ownerKey = buildExecutionOwnerKey({ userId: currentAuth.userId, isGuest: false });
+      const result = activeExecutions.cancel({
+        executionId: data.executionId.trim(),
+        ownerKey,
+        reason: 'user_cancelled'
+      });
+
+      if (typeof ack === 'function') {
+        ack(result);
+      }
     });
 
     // Ping event for measuring connection latency

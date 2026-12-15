@@ -90,6 +90,14 @@ class SocketManager {
     }
   }
 
+  cancelExecution(executionId, callback) {
+    if (!this.socket || !this.socket.connected || !executionId) return false;
+    this.socket.emit('execution:cancel', { executionId }, (ack) => {
+      if (typeof callback === 'function') callback(ack);
+    });
+    return true;
+  }
+
   measurePing(callback) {
     if (!this.socket || !this.socket.connected) return;
     const startTime = Date.now();

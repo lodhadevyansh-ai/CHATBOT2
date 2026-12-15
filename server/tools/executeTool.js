@@ -117,11 +117,16 @@ export async function executeTool({ registry, toolName, args = {}, context = {} 
     };
   }
 
-  // 3. Per-tool AbortController timeout (linked to optional caller signal)
-  const timeoutMs = Math.max(
+  // 3. Per-tool AbortController timeout (linked to optional caller signal and capped by remaining execution budget)
+  const baseToolTimeoutMs = Math.max(
     50,
     Math.min(MAX_TOOL_TIMEOUT_MS, Number(tool.timeout) || DEFAULT_TOOL_TIMEOUT_MS)
   );
+  const overrideMs =
+    typeof context?.timeoutOverrideMs === 'number' && Number.isFinite(context.timeoutOverrideMs) && context.timeoutOverrideMs > 0
+      ? Math.max(50, Math.floor(context.timeoutOverrideMs))
+      : null;
+  const timeoutMs = overrideMs !== null ? Math.min(baseToolTimeoutMs, overrideMs) : baseToolTimeoutMs;
   const controller = new AbortController();
   let timedOut = false;
 

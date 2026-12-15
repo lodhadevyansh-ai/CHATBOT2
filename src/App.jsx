@@ -15,7 +15,12 @@ import { AnalyticsDashboardModal } from './components/AnalyticsDashboardModal'
 import { GlobalSearchModal } from './components/GlobalSearchModal'
 import { DocumentLibrary } from './components/DocumentLibrary'
 import { CitationList } from './components/CitationList'
+import { ToolCallTrace } from './components/ToolCallTrace'
 import { socketManager } from './socket'
+import {
+  applyExecutionProgressToMessages,
+  cancelActiveExecutionRequest
+} from './utils/toolTraceState'
 import { EditIcon, PaperclipIcon, ImageIcon, PaletteIcon, GlobeIcon, CodeIcon, PromptIcon, MicIcon, SendIcon, StopIcon } from './components/Icons'
 import {
   streamChatResponse,
@@ -703,7 +708,7 @@ function FileBadge({ attachment }) {
   );
 }
 
-function ChatMessage({ message, sender, user, attachments, citations = [], msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
+function ChatMessage({ message, sender, user, attachments, citations = [], toolTrace = [], executionStatus = null, terminationReason = null, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
   const [translateTarget, setTranslateTarget] = useState(selectedLanguage || 'en');
 
   useEffect(() => {
@@ -723,6 +728,13 @@ function ChatMessage({ message, sender, user, attachments, citations = [], msgId
             ))}
           </div>
         )}
+        {sender === 'robot' && (Array.isArray(toolTrace) && toolTrace.length > 0 || executionStatus === 'timed_out' || executionStatus === 'limit_reached') && (
+          <ToolCallTrace
+            trace={toolTrace}
+            executionStatus={executionStatus}
+            terminationReason={terminationReason}
+          />
+        )}
         <FormattedMessage text={message} onOpenLightbox={onOpenLightbox} />
         {sender === 'robot' && !isStreaming && Array.isArray(citations) && citations.length > 0 && (
           <CitationList citations={citations} />
@@ -731,7 +743,10 @@ function ChatMessage({ message, sender, user, attachments, citations = [], msgId
           <span className="streaming-cursor" aria-label="Streaming response">▍</span>
         )}
         {sender === 'robot' && stopped && (
-          <div className="stopped-generation-notice">⏹️ Generation stopped</div>
+          <div className="stopped-generation-notice">⏹️ Generation cancelled</div>
+        )}
+        {sender === 'robot' && !stopped && executionStatus === 'timed_out' && (
+          <div className="stopped-generation-notice">⏱️ Execution timed out</div>
         )}
         {sender === 'robot' && translationEntry && (
           <div className="translated-message-panel">
@@ -967,6 +982,9 @@ function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, s
             user={user}
             attachments={chatMessage.attachments}
             citations={chatMessage.citations}
+            toolTrace={chatMessage.toolTrace}
+            executionStatus={chatMessage.executionStatus}
+            terminationReason={chatMessage.terminationReason}
             isStreaming={Boolean(chatMessage.isStreaming)}
             stopped={Boolean(chatMessage.stopped)}
             onSpeak={onSpeak}
@@ -1052,6 +1070,7 @@ function App() {
   const [isLoading, setIsLoading] = useState(false);
   const activeStreamControllerRef = useRef(null);
   const activeAssistantMsgIdRef = useRef(null);
+  const activeExecutionIdRef = useRef(null);
 
   useEffect(() => {
     return () => {
@@ -1399,6 +1418,14 @@ function App() {
     const unsubBotTypingStop = socketManager.subscribe('bot_typing_stop', () => {
       setIsBotTyping(false);
     });
+    const unsubAgentProgress = socketManager.subscribe('agent:progress', (evt) => {
+      const targetMsgId = activeAssistantMsgIdRef.current;
+      const currentExecId = activeExecutionIdRef.current;
+      if (!targetMsgId || !evt || (currentExecId && evt.executionId && evt.executionId !== currentExecId)) {
+        return;
+      }
+      setChatMessages((prev) => applyExecutionProgressToMessages(prev, targetMsgId, evt));
+    });
 
     return () => {
       unsubConn();
@@ -1409,6 +1436,7 @@ function App() {
       unsubUserTypingStop();
       unsubBotTypingStart();
       unsubBotTypingStop();
+      unsubAgentProgress();
     };
   }, [token]);
 
@@ -1590,7 +1618,12 @@ function App() {
               message: m.answer,
               ...(Array.isArray(m.citations) && m.citations.length > 0
                 ? { citations: m.citations }
-                : {})
+                : {}),
+              ...(Array.isArray(m.toolTrace) && m.toolTrace.length > 0
+                ? { toolTrace: m.toolTrace }
+                : {}),
+              ...(m.executionStatus ? { executionStatus: m.executionStatus } : {}),
+              ...(m.terminationReason ? { terminationReason: m.terminationReason } : {})
             });
           });
           setChatMessages(flattened);
@@ -1699,8 +1732,18 @@ function App() {
   const handleStopGeneration = () => {
     const controller = activeStreamControllerRef.current;
     const targetMsgId = activeAssistantMsgIdRef.current;
+    const executionId = activeExecutionIdRef.current;
     activeStreamControllerRef.current = null;
     activeAssistantMsgIdRef.current = null;
+    activeExecutionIdRef.current = null;
+
+    if (executionId) {
+      // Send explicit server-side cancellation for the exact active executionId
+      cancelActiveExecutionRequest({ executionId, token }).catch(() => {});
+      if (token) {
+        socketManager.cancelExecution(executionId);
+      }
+    }
 
     if (controller) {
       controller.abort();
@@ -1743,13 +1786,15 @@ function App() {
         : documentScope === 'conversation' && !activeConvId
           ? 'global'
           : documentScope;
+    const executionId = generateId();
+    activeExecutionIdRef.current = executionId;
     const requestBody = {
       prompt: inputText,
       history: historyContext,
       attachments,
       ...modelPayload,
       targetLanguage: selectedLanguage,
-      idempotencyKey: generateId(),
+      idempotencyKey: executionId,
       ...(token ? { documentScope: effectiveDocScope } : {}),
       ...(token && activeConvId ? { conversationId: activeConvId } : {})
     };
@@ -1765,6 +1810,15 @@ function App() {
         headers: generateHeaders,
         body: requestBody,
         signal: controller.signal,
+        onStart: (startPayload) => {
+          if (startPayload?.executionId) {
+            activeExecutionIdRef.current = startPayload.executionId;
+          }
+        },
+        onProgress: (evt) => {
+          if (controller.signal.aborted) return;
+          setChatMessages((prev) => applyExecutionProgressToMessages(prev, assistantMsgId, evt));
+        },
         onToken: (delta) => {
           if (controller.signal.aborted) return;
           setChatMessages((prev) => appendTokenToMessage(prev, assistantMsgId, delta));
@@ -1810,6 +1864,7 @@ function App() {
       if (activeStreamControllerRef.current === controller) {
         activeStreamControllerRef.current = null;
         activeAssistantMsgIdRef.current = null;
+        activeExecutionIdRef.current = null;
         setIsLoading(false);
       }
     }
