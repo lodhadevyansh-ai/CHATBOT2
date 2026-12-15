@@ -17,6 +17,7 @@ import { DocumentLibrary } from './components/DocumentLibrary'
 import { CitationList } from './components/CitationList'
 import { ToolCallTrace } from './components/ToolCallTrace'
 import { ResearchProgress } from './components/ResearchProgress'
+import { ToolConfirmationCard } from './components/ToolConfirmationCard'
 import { socketManager } from './socket'
 import {
   applyExecutionProgressToMessages,
@@ -27,6 +28,12 @@ import {
   applyResearchEventToMessages,
   fetchResearchExecutionStatus
 } from './utils/researchProgressState'
+import {
+  CONFIRMATION_EVENTS,
+  upsertConfirmation,
+  submitConfirmationDecision,
+  fetchExecutionConfirmations
+} from './utils/confirmationState'
 import {
   DEFAULT_AGENT_PROFILE_ID,
   DEFAULT_AGENT_PROFILES,
@@ -756,7 +763,7 @@ function FileBadge({ attachment }) {
   );
 }
 
-function ChatMessage({ message, sender, user, attachments, citations = [], toolTrace = [], researchProgress = null, executionStatus = null, terminationReason = null, agentProfile = null, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
+function ChatMessage({ message, sender, user, attachments, citations = [], toolTrace = [], researchProgress = null, confirmations = [], onConfirmationDecision = null, executionStatus = null, terminationReason = null, agentProfile = null, msgId, isStreaming = false, stopped = false, onSpeak, onStopSpeech, isSpeaking, onOpenLightbox, onTranslateMessage, onDismissTranslation, translationEntry = null, isTranslating, selectedLanguage, onRegenerate, canRegenerate = false }) {
   const [translateTarget, setTranslateTarget] = useState(selectedLanguage || 'en');
 
   useEffect(() => {
@@ -784,6 +791,15 @@ function ChatMessage({ message, sender, user, attachments, citations = [], toolT
         )}
         {sender === 'robot' && researchProgress && (
           <ResearchProgress progress={researchProgress} />
+        )}
+        {sender === 'robot' && Array.isArray(confirmations) && confirmations.length > 0 && (
+          confirmations.map((conf) => (
+            <ToolConfirmationCard
+              key={conf.approvalId}
+              confirmation={conf}
+              onDecision={onConfirmationDecision}
+            />
+          ))
         )}
         {sender === 'robot' && (Array.isArray(toolTrace) && toolTrace.length > 0 || executionStatus === 'timed_out' || executionStatus === 'limit_reached') && (
           <ToolCallTrace
@@ -943,7 +959,7 @@ function TypingIndicator({ isBotTyping, typingUsers }) {
   );
 }
 
-function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, speakingMsgId, isBotTyping, typingUsers, onSelectPrompt, onOpenPromptLibrary, onOpenCodeAssistant, onOpenLightbox, onTranslateMessage, onDismissTranslation, translatedMessagesMap = {}, translatingMsgId, selectedLanguage, onRegenerate, isLoading }) {
+function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, speakingMsgId, isBotTyping, typingUsers, onSelectPrompt, onOpenPromptLibrary, onOpenCodeAssistant, onOpenLightbox, onTranslateMessage, onDismissTranslation, translatedMessagesMap = {}, translatingMsgId, selectedLanguage, onRegenerate, onConfirmationDecision, isLoading }) {
   const chatMessagesRef = useRef(null);
   useEffect(() => {
     const containerElem = chatMessagesRef.current;
@@ -1041,6 +1057,8 @@ function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, s
             citations={chatMessage.citations}
             toolTrace={chatMessage.toolTrace}
             researchProgress={chatMessage.researchProgress}
+            confirmations={chatMessage.confirmations}
+            onConfirmationDecision={onConfirmationDecision}
             executionStatus={chatMessage.executionStatus}
             terminationReason={chatMessage.terminationReason}
             agentProfile={chatMessage.agentProfile}
@@ -1468,6 +1486,17 @@ function App() {
             setChatMessages((prev) => applyResearchEventToMessages(prev, targetMsgId, state));
           }
         });
+        fetchExecutionConfirmations({ executionId: activeExecId, token }).then((items) => {
+          if (items.length > 0) {
+            setChatMessages((prev) =>
+              prev.map((m) =>
+                m.id === targetMsgId
+                  ? { ...m, confirmations: items.reduce((acc, c) => upsertConfirmation(acc, c), m.confirmations || []) }
+                  : m
+              )
+            );
+          }
+        });
       }
     });
 
@@ -1523,6 +1552,20 @@ function App() {
         );
       })
     );
+    const unsubConfirmationEvents = CONFIRMATION_EVENTS.map((eventName) =>
+      socketManager.subscribe(eventName, (payload) => {
+        if (!payload || !payload.approvalId) return;
+        const targetMsgId = activeAssistantMsgIdRef.current;
+        setChatMessages((prev) =>
+          prev.map((m) => {
+            const matchesActive = targetMsgId && m.id === targetMsgId;
+            const hasExisting = Array.isArray(m.confirmations) && m.confirmations.some((c) => c.approvalId === payload.approvalId);
+            if (!matchesActive && !hasExisting) return m;
+            return { ...m, confirmations: upsertConfirmation(m.confirmations || [], payload) };
+          })
+        );
+      })
+    );
 
     return () => {
       unsubConn();
@@ -1535,6 +1578,7 @@ function App() {
       unsubBotTypingStop();
       unsubAgentProgress();
       unsubResearchEvents.forEach((unsub) => unsub());
+      unsubConfirmationEvents.forEach((unsub) => unsub());
     };
   }, [token]);
 
@@ -1828,6 +1872,20 @@ function App() {
     }
   };
 
+  const handleConfirmationDecision = async (approvalId, decision) => {
+    const res = await submitConfirmationDecision({ approvalId, decision, token });
+    if (res.confirmation) {
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          Array.isArray(m.confirmations) && m.confirmations.some((c) => c.approvalId === approvalId)
+            ? { ...m, confirmations: upsertConfirmation(m.confirmations, res.confirmation) }
+            : m
+        )
+      );
+    }
+    return res;
+  };
+
   const handleStopGeneration = () => {
     const controller = activeStreamControllerRef.current;
     const targetMsgId = activeAssistantMsgIdRef.current;
@@ -1923,6 +1981,16 @@ function App() {
         onResearch: (evt) => {
           if (controller.signal.aborted) return;
           setChatMessages((prev) => applyResearchEventToMessages(prev, assistantMsgId, evt));
+        },
+        onConfirmation: (evt) => {
+          if (!evt || !evt.approvalId) return;
+          setChatMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId
+                ? { ...m, confirmations: upsertConfirmation(m.confirmations || [], evt) }
+                : m
+            )
+          );
         },
         onToken: (delta) => {
           if (controller.signal.aborted) return;
@@ -2388,6 +2456,7 @@ function App() {
             translatingMsgId={translatingMsgId}
             selectedLanguage={selectedLanguage}
             onRegenerate={handleRegenerate}
+            onConfirmationDecision={handleConfirmationDecision}
             isLoading={isLoading}
           />
 

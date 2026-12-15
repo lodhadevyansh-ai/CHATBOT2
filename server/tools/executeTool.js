@@ -1,5 +1,9 @@
 import { validateToolArgs } from './validateToolArgs.js';
 import { checkToolPermission } from './permissions.js';
+import {
+  evaluateConfirmationPolicy,
+  confirmationManager as defaultConfirmationManager
+} from '../agents/confirmationPolicy.js';
 
 /**
  * Phase 4.1: Centralized Tool Execution Wrapper
@@ -115,6 +119,47 @@ export async function executeTool({ registry, toolName, args = {}, context = {} 
       durationMs: Date.now() - startMs,
       error: validation.error
     };
+  }
+
+  // 2b. Phase 4.7: Human-in-the-Loop confirmation policy gate for side-effecting/unclassified tools
+  const confirmationPolicy = evaluateConfirmationPolicy(tool);
+  if (confirmationPolicy.required) {
+    const manager = context?.confirmationManager || defaultConfirmationManager;
+    const approval = context?.approval || null;
+    if (!approval || typeof approval !== 'object') {
+      return {
+        success: false,
+        toolName: tool.name,
+        durationMs: Date.now() - startMs,
+        error: {
+          code: 'CONFIRMATION_REQUIRED',
+          message: `Explicit user confirmation is required before running "${tool.name}".`
+        }
+      };
+    }
+
+    const verified = manager.verifyAndConsumeApproval({
+      approvalId: approval.approvalId,
+      nonce: approval.nonce,
+      userId: context?.isGuest ? null : (context?.userId || null),
+      conversationId: context?.conversationId || null,
+      executionId: context?.executionId || '',
+      toolName: tool.name,
+      permissionScope: tool.permissionScope,
+      args: validation.args
+    });
+
+    if (!verified.valid) {
+      return {
+        success: false,
+        toolName: tool.name,
+        durationMs: Date.now() - startMs,
+        error: {
+          code: verified.code || 'CONFIRMATION_REJECTED',
+          message: verified.message || 'Tool execution confirmation was rejected.'
+        }
+      };
+    }
   }
 
   // 3. Per-tool AbortController timeout (linked to optional caller signal and capped by remaining execution budget)
