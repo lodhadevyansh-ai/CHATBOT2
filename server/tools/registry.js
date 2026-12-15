@@ -8,6 +8,7 @@ import { githubTool } from './github.js';
 import { currencyTool } from './currency.js';
 import { webSearchTool } from './webSearch.js';
 import { retrieveDocumentsTool } from './retrieve.js';
+import { LOCAL_UTILITY_TOOLS } from './localUtilities.js';
 
 /**
  * Phase 4.1: Centralized, Provider-Independent Tool Registry
@@ -155,7 +156,8 @@ export const DEFAULT_REAL_TOOLS = Object.freeze([
   githubTool,
   currencyTool,
   webSearchTool,
-  retrieveDocumentsTool
+  retrieveDocumentsTool,
+  ...LOCAL_UTILITY_TOOLS
 ]);
 
 export const toolRegistry = createToolRegistry(DEFAULT_REAL_TOOLS);

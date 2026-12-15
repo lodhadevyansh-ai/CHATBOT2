@@ -11,6 +11,7 @@ import mongoose from 'mongoose';
 
 export const TOOL_SCOPES = Object.freeze({
   CALCULATOR_EXECUTE: 'calculator:execute',
+  UTILITY_EXECUTE: 'utility:execute',
   WEATHER_READ: 'weather:read',
   WIKIPEDIA_READ: 'wikipedia:read',
   GITHUB_READ: 'github:read',
@@ -21,6 +22,7 @@ export const TOOL_SCOPES = Object.freeze({
 
 const PUBLIC_TOOL_SCOPES = Object.freeze([
   TOOL_SCOPES.CALCULATOR_EXECUTE,
+  TOOL_SCOPES.UTILITY_EXECUTE,
   TOOL_SCOPES.WEATHER_READ,
   TOOL_SCOPES.WIKIPEDIA_READ,
   TOOL_SCOPES.GITHUB_READ,

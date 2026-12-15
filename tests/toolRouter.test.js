@@ -41,10 +41,9 @@ describe('Tool-Router Regression Tests (toolsService.js)', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('documents known false positive (F-01): "Tell me something interesting." triggers Crypto tool due to "eth" in "something"', async () => {
+  it('no longer triggers mock Crypto tool on "Tell me something interesting." (F-01 resolved in Phase 4.2)', async () => {
     const result = await executeToolIfMatched('Tell me something interesting.');
-    assert.ok(typeof result === 'string');
-    assert.match(result, /Crypto Market Overview/i);
+    assert.equal(result, null);
   });
 
   it('routes "What is the weather today?" to the weather tool (using mocked fetch)', async () => {
@@ -71,10 +70,8 @@ describe('Tool-Router Regression Tests (toolsService.js)', () => {
     assert.equal(result, null);
   });
 
-  it('documents static mock output (F-02) for "What is the current Bitcoin price?"', async () => {
+  it('no longer returns static mock output (F-02) for "What is the current Bitcoin price?" (Phase 4.2)', async () => {
     const result = await executeToolIfMatched('What is the current Bitcoin price?');
-    assert.ok(typeof result === 'string');
-    assert.match(result, /Crypto Market Overview/i);
-    assert.match(result, /Bitcoin \(BTC\)/);
+    assert.equal(result, null);
   });
 });
