@@ -1,6 +1,7 @@
 import { compileToolSchema } from './validateToolArgs.js';
 import { checkToolPermission } from './permissions.js';
 import { executeTool } from './executeTool.js';
+import { SIDE_EFFECT_LEVELS } from '../agents/confirmationPolicy.js';
 import { calculatorTool } from './calculator.js';
 import { weatherTool } from './weather.js';
 import { wikipediaTool } from './wikipedia.js';
@@ -18,6 +19,10 @@ import { LOCAL_UTILITY_TOOLS } from './localUtilities.js';
  */
 
 const TOOL_NAME_REGEX = /^[a-z][a-z0-9_]{1,63}$/;
+
+export { SIDE_EFFECT_LEVELS };
+
+const VALID_SIDE_EFFECT_LEVELS = new Set(Object.values(SIDE_EFFECT_LEVELS));
 
 export function createToolRegistry(initialTools = []) {
   const tools = new Map();
@@ -49,13 +54,41 @@ export function createToolRegistry(initialTools = []) {
     // Validate & compile JSON Schema eagerly at registration time.
     compileToolSchema(tool.inputSchema);
 
+    const rawLevel = tool.sideEffectLevel;
+    let sideEffectLevel;
+    if (rawLevel === undefined || rawLevel === null) {
+      sideEffectLevel =
+        tool.category === 'utility' || tool.category === 'math'
+          ? SIDE_EFFECT_LEVELS.LOCAL
+          : SIDE_EFFECT_LEVELS.READ_ONLY;
+    } else if (typeof rawLevel === 'string' && VALID_SIDE_EFFECT_LEVELS.has(rawLevel.trim().toLowerCase())) {
+      sideEffectLevel = rawLevel.trim().toLowerCase();
+    } else {
+      throw new Error(
+        `Tool "${name}" has invalid sideEffectLevel "${String(rawLevel)}". Allowed: read_only, local, side_effecting.`
+      );
+    }
+
+    const requiresConfirmation = Boolean(
+      sideEffectLevel === SIDE_EFFECT_LEVELS.SIDE_EFFECTING || tool.requiresConfirmation === true
+    );
+    const confirmationDescription =
+      typeof tool.confirmationDescription === 'string' && tool.confirmationDescription.trim()
+        ? tool.confirmationDescription.trim().slice(0, 300)
+        : requiresConfirmation
+          ? `Confirm execution of side-effecting tool "${name}".`
+          : null;
+
     const frozenTool = Object.freeze({
       name,
       description: tool.description.trim(),
       category: typeof tool.category === 'string' ? tool.category : 'general',
-      requiresAuth: Boolean(tool.requiresAuth),
+      requiresAuth: Boolean(tool.requiresAuth || requiresConfirmation),
       permissionScope: tool.permissionScope.trim(),
       timeout: Math.floor(tool.timeout),
+      sideEffectLevel,
+      requiresConfirmation,
+      confirmationDescription,
       inputSchema: tool.inputSchema,
       execute: tool.execute
     });
@@ -108,6 +141,9 @@ export function createToolRegistry(initialTools = []) {
         requiresAuth: t.requiresAuth,
         permissionScope: t.permissionScope,
         timeout: t.timeout,
+        sideEffectLevel: t.sideEffectLevel,
+        requiresConfirmation: t.requiresConfirmation,
+        confirmationDescription: t.confirmationDescription,
         inputSchema: t.inputSchema
       }));
     },

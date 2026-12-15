@@ -7,6 +7,7 @@ import { jsonReadFallback } from '../db/jsonFallback.js';
 import { ConversationRepo, MessageRepo, AttachmentRepo, ToolExecutionLogRepo } from '../repositories/index.js';
 import { activeExecutions } from '../agents/activeExecutions.js';
 import { buildExecutionOwnerKey } from '../agents/executionContext.js';
+import { confirmationManager } from '../agents/confirmationPolicy.js';
 import { agentProfileRegistry, GENERAL_PROFILE_ID } from '../agents/profiles/index.js';
 import Document from '../models/Document.js';
 import { normalizeDocumentScope } from '../rag/chatRetrievalService.js';
@@ -438,6 +439,11 @@ router.post(
             if (io && userRoom) {
               io.to(userRoom).emit(eventName, payload);
             }
+          },
+          onConfirmationEvent: (eventName, payload) => {
+            if (io && userRoom) {
+              io.to(userRoom).emit(eventName, payload);
+            }
           }
         }
       );
@@ -785,6 +791,14 @@ router.post(
               io.to(userRoom).emit(eventName, payload);
             }
           },
+          onConfirmationEvent: (eventName, payload) => {
+            if (!closed && !abortController.signal.aborted) {
+              sendEvent('confirmation', { event: eventName, ...payload });
+            }
+            if (io && userRoom) {
+              io.to(userRoom).emit(eventName, payload);
+            }
+          },
           onToken: (delta) => {
             if (closed || abortController.signal.aborted) return;
             streamedText += delta;
@@ -996,11 +1010,92 @@ router.post('/executions/:executionId/cancel', optionalAuth, (req, res) => {
     });
   }
 
+  // Invalidate any pending HITL confirmations bound to this cancelled execution
+  confirmationManager.cancelForExecution(result.executionId);
+
   return res.json({
     ok: true,
     executionId: result.executionId,
     status: result.status
   });
+});
+
+// --- Phase 4.7: Human-in-the-Loop Confirmation Endpoints (authenticated, owner-scoped, design hook) ---
+
+router.get('/executions/:executionId/confirmations', requireAuth, (req, res) => {
+  const executionId = typeof req.params.executionId === 'string' ? req.params.executionId.trim() : '';
+  if (!executionId || executionId.length > 128) {
+    return res.status(400).json({ error: 'Invalid execution ID.' });
+  }
+  const confirmations = confirmationManager.listForExecution({
+    executionId,
+    userId: req.user.id
+  });
+  return res.json({ executionId, confirmations });
+});
+
+router.get('/confirmations/:approvalId', requireAuth, (req, res) => {
+  const approvalId = typeof req.params.approvalId === 'string' ? req.params.approvalId.trim() : '';
+  if (!approvalId || approvalId.length > 128) {
+    return res.status(400).json({ error: 'Invalid approval ID.' });
+  }
+  const result = confirmationManager.getStatusForUser({
+    approvalId,
+    userId: req.user.id
+  });
+  if (!result.ok) {
+    return res.status(result.statusCode || 400).json({ error: result.message, code: result.code });
+  }
+  return res.json({ confirmation: result.request });
+});
+
+router.post('/confirmations/:approvalId/approve', requireAuth, (req, res) => {
+  const approvalId = typeof req.params.approvalId === 'string' ? req.params.approvalId.trim() : '';
+  if (!approvalId || approvalId.length > 128) {
+    return res.status(400).json({ error: 'Invalid approval ID.' });
+  }
+  // Ignore any client-supplied status/argsHash/userId; transition is strictly server-controlled
+  const result = confirmationManager.approve({
+    approvalId,
+    userId: req.user.id
+  });
+  if (!result.ok) {
+    return res.status(result.statusCode || 400).json({
+      error: result.message,
+      code: result.code,
+      ...(result.request ? { confirmation: result.request } : {})
+    });
+  }
+  const io = req.app.get('io');
+  const userRoom = getUserRoom(req.user.id);
+  if (io && userRoom) {
+    io.to(userRoom).emit('confirmation:approved', result.request);
+  }
+  return res.json({ ok: true, confirmation: result.request });
+});
+
+router.post('/confirmations/:approvalId/deny', requireAuth, (req, res) => {
+  const approvalId = typeof req.params.approvalId === 'string' ? req.params.approvalId.trim() : '';
+  if (!approvalId || approvalId.length > 128) {
+    return res.status(400).json({ error: 'Invalid approval ID.' });
+  }
+  const result = confirmationManager.deny({
+    approvalId,
+    userId: req.user.id
+  });
+  if (!result.ok) {
+    return res.status(result.statusCode || 400).json({
+      error: result.message,
+      code: result.code,
+      ...(result.request ? { confirmation: result.request } : {})
+    });
+  }
+  const io = req.app.get('io');
+  const userRoom = getUserRoom(req.user.id);
+  if (io && userRoom) {
+    io.to(userRoom).emit('confirmation:denied', result.request);
+  }
+  return res.json({ ok: true, confirmation: result.request });
 });
 
 // GET /api/chat/executions/:executionId/status - Ownership-verified live execution state recovery (Phase 4.6 reconnect)

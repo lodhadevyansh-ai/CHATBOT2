@@ -1,7 +1,12 @@
 import { toolRegistry as defaultToolRegistry } from '../tools/registry.js';
+import { validateToolArgs } from '../tools/validateToolArgs.js';
 import { modelRouter as defaultModelRouter } from './modelRouter.js';
 import { ToolExecutionLogRepo as defaultAuditRepo } from '../repositories/ToolExecutionLogRepo.js';
 import { activeExecutions as defaultActiveExecutions } from '../agents/activeExecutions.js';
+import {
+  evaluateConfirmationPolicy,
+  confirmationManager as defaultConfirmationManager
+} from '../agents/confirmationPolicy.js';
 import { loadExecutionLimits } from '../agents/limits.js';
 import {
   EXECUTION_STATUS,
@@ -86,6 +91,7 @@ export async function runToolCallingLoop({
   registry = defaultToolRegistry,
   auditRepo = defaultAuditRepo,
   executionRegistry = defaultActiveExecutions,
+  confirmations = defaultConfirmationManager,
   requestedModel = 'auto',
   requestedProvider = null,
   system = '',
@@ -104,6 +110,7 @@ export async function runToolCallingLoop({
   profileAllowList = null,
   requestedAllowList = null,
   onEvent = null,
+  onConfirmationEvent = null,
   modelConfig = null,
   nowFn = () => Date.now()
 } = {}) {
@@ -464,6 +471,104 @@ export async function runToolCallingLoop({
           continue;
         }
 
+        // 2b. Phase 4.7: HITL confirmation gate for future side-effecting tools (after schema validation, before execution)
+        const confirmPolicy = evaluateConfirmationPolicy(registeredTool);
+        if (confirmPolicy.required && !toolContext?.approval) {
+          const argValidation = validateToolArgs({ tool: registeredTool, args: tc.arguments || {} });
+          if (!argValidation.valid) {
+            const errMsg = argValidation.error?.message || 'Invalid tool arguments.';
+            ctx.addToolTraceEntry({
+              toolCallId,
+              toolName,
+              description: toolDesc,
+              status: TOOL_TRACE_STATUS.FAILED,
+              argsSummary,
+              resultSummary: errMsg,
+              durationMs: 0,
+              errorCategory: argValidation.error?.code || 'INVALID_TOOL_ARGS',
+              errorMessage: errMsg,
+              startedAt: toolStartDate,
+              completedAt: new Date(nowFn())
+            });
+            workingMessages.push({
+              role: 'tool',
+              toolCallId,
+              name: toolName,
+              content: JSON.stringify({ success: false, toolName, error: argValidation.error })
+            });
+            continue;
+          }
+
+          const created = confirmations.requestConfirmation({
+            userId: toolContext?.isGuest ? null : (toolContext?.userId || null),
+            conversationId: toolContext?.conversationId || null,
+            executionId: ctx.executionId,
+            tool: registeredTool,
+            args: argValidation.args
+          });
+
+          const errCode = created.ok ? 'CONFIRMATION_REQUIRED' : (created.code || 'CONFIRMATION_REJECTED');
+          const errMsg = created.ok
+            ? `Explicit user approval (${created.request.approvalId}) is required before "${toolName}" can execute.`
+            : created.message;
+
+          if (created.ok && typeof onConfirmationEvent === 'function') {
+            try {
+              onConfirmationEvent('confirmation:requested', created.request);
+            } catch {
+              // ignore listener errors
+            }
+          }
+
+          ctx.addToolTraceEntry({
+            toolCallId,
+            toolName,
+            description: toolDesc,
+            status: TOOL_TRACE_STATUS.REJECTED,
+            argsSummary,
+            resultSummary: errMsg,
+            durationMs: 0,
+            errorCategory: errCode,
+            errorMessage: errMsg,
+            terminationReason: 'confirmation_required',
+            startedAt: toolStartDate,
+            completedAt: new Date(nowFn())
+          });
+
+          ctx.emitEvent('tool_failed', {
+            toolCallId,
+            toolName,
+            description: toolDesc,
+            status: TOOL_TRACE_STATUS.REJECTED,
+            durationMs: 0,
+            argsSummary,
+            errorCategory: errCode,
+            errorMessage: errMsg
+          });
+
+          executedTools.push({
+            id: toolCallId,
+            name: toolName,
+            success: false,
+            status: TOOL_TRACE_STATUS.REJECTED,
+            errorCode: errCode,
+            ...(created.ok ? { approvalId: created.request.approvalId } : {})
+          });
+
+          workingMessages.push({
+            role: 'tool',
+            toolCallId,
+            name: toolName,
+            content: JSON.stringify({
+              success: false,
+              toolName,
+              error: { code: errCode, message: errMsg },
+              ...(created.ok ? { approvalRequest: created.request } : {})
+            })
+          });
+          continue;
+        }
+
         // 3. Reserve slot in counters BEFORE execution (counts multiple calls individually)
         ctx.recordToolCallCount(toolName);
 
@@ -489,6 +594,8 @@ export async function runToolCallingLoop({
 
         const execResult = await registry.execute(toolName, tc.arguments || {}, {
           ...toolContext,
+          executionId: ctx.executionId,
+          confirmationManager: confirmations,
           signal: ctx.signal,
           timeoutOverrideMs: cappedTimeoutMs
         });
@@ -646,6 +753,9 @@ export async function runToolCallingLoop({
     return output;
   } catch (err) {
     if (ctx.isCancelled() || err?.callerAborted || err?.code === 'ABORTED') {
+      if (confirmations && typeof confirmations.cancelForExecution === 'function') {
+        confirmations.cancelForExecution(ctx.executionId);
+      }
       const snap = ctx.finalize(EXECUTION_STATUS.CANCELLED, ctx.getTerminationReason() || 'user_cancelled');
       await persistAuditLogs();
       err.executionId = snap.executionId;

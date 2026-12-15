@@ -228,6 +228,7 @@ export async function streamChatResponse({
   onStart = null,
   onProgress = null,
   onResearch = null,
+  onConfirmation = null,
   onToken = null,
   onMetadata = null,
   onDone = null,
@@ -322,6 +323,8 @@ export async function streamChatResponse({
       if (typeof onProgress === 'function') onProgress(payload);
     } else if (eventName === 'research') {
       if (typeof onResearch === 'function') onResearch(payload);
+    } else if (eventName === 'confirmation') {
+      if (typeof onConfirmation === 'function') onConfirmation(payload);
     } else if (eventName === 'token') {
       const delta = typeof payload?.delta === 'string' ? payload.delta : '';
       if (delta.length > 0) {

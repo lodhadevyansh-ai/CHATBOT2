@@ -46,6 +46,7 @@ async function routeWithContext({
   profileAllowList = null,
   requestedAllowList = null,
   onExecutionEvent = null,
+  onConfirmationEvent = null,
   stream = false,
   onToken = null,
   signal = null
@@ -83,7 +84,8 @@ async function routeWithContext({
       executionLimits,
       profileAllowList,
       requestedAllowList,
-      onEvent: onExecutionEvent
+      onEvent: onExecutionEvent,
+      onConfirmationEvent
     });
   }
 
@@ -359,7 +361,8 @@ export function generateAIResponse(
     deepResearch = false,
     requestedAllowList = null,
     onExecutionEvent = null,
-    onResearchEvent = null
+    onResearchEvent = null,
+    onConfirmationEvent = null
   } = options || {};
   const resolvedProfileEntry =
     agentProfile && typeof agentProfile === 'object' && agentProfile.id
@@ -688,6 +691,7 @@ export function generateAIResponse(
           profileAllowList,
           requestedAllowList,
           onExecutionEvent,
+          onConfirmationEvent,
           stream,
           onToken: wrappedOnToken,
           signal
