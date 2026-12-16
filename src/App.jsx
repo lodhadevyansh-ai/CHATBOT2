@@ -1085,6 +1085,14 @@ function ChatMessages({ chatMessages, user, onOpenAuth, onSpeak, onStopSpeech, s
 }
 
 function App() {
+  const [user, setUser] = useState(null);
+  const [token, setToken] = useState(() => {
+    try {
+      return localStorage.getItem('chatbot_token') || null;
+    } catch {
+      return null;
+    }
+  });
   const [chatMessages, setChatMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [activeConvId, setActiveConvId] = useState(null);
@@ -1173,8 +1181,6 @@ function App() {
       }
     };
   }, []);
-  const [user, setUser] = useState(null);
-  const [token, setToken] = useState(localStorage.getItem('chatbot_token') || null);
   const [savedAccounts, setSavedAccounts] = useState(() => {
     try {
       const saved = localStorage.getItem('chatbot_saved_accounts');
@@ -1691,6 +1697,20 @@ function App() {
     }
   }, [themeChoice]);
 
+  const fetchConversations = async (authToken, search = '') => {
+    try {
+      const res = await fetch(`/api/chat/conversations?search=${encodeURIComponent(search)}`, {
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setConversations(data.conversations || []);
+      }
+    } catch (err) {
+      console.error('Error fetching conversations:', err);
+    }
+  };
+
   // Initial load
   useEffect(() => {
     const storedToken = localStorage.getItem('chatbot_token');
@@ -1714,20 +1734,6 @@ function App() {
         });
     }
   }, []);
-
-  const fetchConversations = async (authToken, search = '') => {
-    try {
-      const res = await fetch(`/api/chat/conversations?search=${encodeURIComponent(search)}`, {
-        headers: { Authorization: `Bearer ${authToken}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setConversations(data.conversations || []);
-      }
-    } catch (err) {
-      console.error('Error fetching conversations:', err);
-    }
-  };
 
   const handleSearchChange = (query) => {
     setSearchQuery(query);
