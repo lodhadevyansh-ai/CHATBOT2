@@ -1,6 +1,10 @@
 import express from 'express';
 import { config } from '../config/index.js';
 import { providerRegistry } from '../ai/providerRegistry.js';
+import { modelDiscoveryRegistry } from '../ai/modelDiscovery.js';
+import { modelRouter } from '../ai/modelRouter.js';
+import { requireAuth } from '../middleware/requireAuth.js';
+import { requireAdmin } from '../middleware/requireAdmin.js';
 
 const router = express.Router();
 
@@ -8,12 +12,12 @@ const PROVIDER_DISPLAY_FALLBACKS = Object.freeze({
   gemini: { label: 'Google Gemini', subtitle: 'Fast multimodal & live search' },
   openai: { label: 'OpenAI', subtitle: 'Reliable reasoning & vision' },
   groq: { label: 'Groq', subtitle: 'Ultra-fast LPU inference' },
-  openrouter: { label: 'OpenRouter', subtitle: 'Open-weights model gateway' }
+  openrouter: { label: 'OpenRouter', subtitle: 'Multi-provider model gateway' }
 });
 
 /**
- * Builds the dynamic provider/model catalog from the central models.json config
- * and registered provider adapters without making external API calls or exposing secrets.
+ * Builds the static fallback catalog from models.json + registered provider adapters
+ * (used in unit tests / explicit static mode without external API calls).
  */
 export function buildModelsCatalog({
   modelConfig = config.ai.modelConfig,
@@ -25,7 +29,6 @@ export function buildModelsCatalog({
   for (const [providerId, cfg] of entries) {
     if (!cfg || typeof cfg !== 'object') continue;
     const registeredProvider = registry?.get?.(providerId);
-    // Only expose providers that have a registered backend adapter
     if (!registeredProvider) continue;
 
     const available =
@@ -44,7 +47,8 @@ export function buildModelsCatalog({
       vision: Boolean(caps.vision),
       search: Boolean(caps.search || caps.searchGrounding),
       longContext: Boolean(caps.longContext),
-      streaming: Boolean(caps.streaming)
+      streaming: Boolean(caps.streaming),
+      tools: Boolean(caps.tools)
     };
 
     const rawModels = Array.isArray(cfg.models) ? cfg.models : [];
@@ -68,6 +72,9 @@ export function buildModelsCatalog({
       label: cfg.label || fallbackDisplay.label,
       subtitle: cfg.subtitle || fallbackDisplay.subtitle,
       available,
+      configured: available,
+      status: available ? 'available' : 'provider_not_configured',
+      statusMessage: available ? null : 'API key not configured',
       defaultModel,
       maxContextTokens,
       capabilities: verifiedCapabilities,
@@ -86,10 +93,56 @@ export function buildModelsCatalog({
   };
 }
 
-// GET /api/models - Returns supported AI providers, models, availability, and verified capabilities
-router.get('/', (req, res) => {
-  res.setHeader('Cache-Control', 'private, max-age=30');
-  res.json(buildModelsCatalog());
-});
+export function createModelsRouter({
+  discovery = modelDiscoveryRegistry,
+  routerInstance = modelRouter
+} = {}) {
+  const r = express.Router();
+
+  // GET /api/models — Returns ONLY live-validated models in dev/prod (static in NODE_ENV=test)
+  r.get('/', async (req, res) => {
+    res.setHeader('Cache-Control', 'private, max-age=30');
+    const useStatic =
+      process.env.NODE_ENV === 'test' ||
+      String(process.env.MODEL_DISCOVERY_MODE || '').toLowerCase() === 'static';
+
+    if (useStatic) {
+      return res.json(buildModelsCatalog());
+    }
+
+    try {
+      const snapshot = await discovery.refreshAll({ force: false });
+      return res.json(snapshot);
+    } catch {
+      return res.json(discovery.getSnapshot());
+    }
+  });
+
+  // GET /api/models/diagnostics — Admin-only sanitized provider diagnostics (Part 11)
+  r.get('/diagnostics', requireAuth, requireAdmin, (req, res) => {
+    const diag = discovery.getAdminDiagnostics();
+    const circuitStates = routerInstance?.circuitBreaker?.getSnapshot?.() || {};
+    return res.json({
+      ...diag,
+      circuitBreakers: circuitStates
+    });
+  });
+
+  // POST /api/models/refresh — Admin-only forced model discovery & validation refresh
+  r.post('/refresh', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const catalog = await discovery.refreshAll({ force: true });
+      const diagnostics = discovery.getAdminDiagnostics();
+      return res.json({ catalog, diagnostics });
+    } catch {
+      return res.status(500).json({ error: 'Failed to refresh provider model catalogue.' });
+    }
+  });
+
+  return r;
+}
+
+const defaultRouter = createModelsRouter();
+router.use('/', defaultRouter);
 
 export default router;

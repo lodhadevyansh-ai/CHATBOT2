@@ -18,6 +18,7 @@ import voiceRoutes from './routes/voice.js';
 import { loadSandboxConfig } from './services/codeSandboxService.js';
 import { loadOcrConfig } from './services/ocrService.js';
 import { loadSpeechConfig } from './services/speechService.js';
+import { modelDiscoveryRegistry } from './ai/modelDiscovery.js';
 import { connectDB, getReadinessStatus } from './db/mongo.js';
 import { config } from './config/index.js';
 import { securityHeaders } from './middleware/securityHeaders.js';
@@ -127,6 +128,29 @@ async function startServer() {
     await connectDB();
     server.listen(PORT, () => {
       console.log(`🚀 Authentication & Real-Time Socket.io Server running on http://localhost:${PORT}`);
+      const configuredProviders = [
+        ['gemini', Boolean(config.ai.geminiApiKey)],
+        ['openai', Boolean(config.ai.openaiApiKey)],
+        ['groq', Boolean(config.ai.groqApiKey)],
+        ['openrouter', Boolean(config.ai.openrouterApiKey)]
+      ];
+      console.log(
+        '[AI Providers] Configuration:',
+        configuredProviders.map(([id, ok]) => `${id}=${ok ? 'configured' : 'missing'}`).join(', ')
+      );
+      if (process.env.NODE_ENV !== 'test' && String(process.env.MODEL_DISCOVERY_MODE || '').toLowerCase() !== 'static') {
+        modelDiscoveryRegistry
+          .refreshAll({ force: true })
+          .then((snap) => {
+            const summary = (snap?.providers || [])
+              .map((p) => `${p.id}=${p.models?.length || 0} validated`)
+              .join(', ');
+            console.log(`[AI Model Discovery] Ready: ${summary}`);
+          })
+          .catch(() => {
+            console.warn('[AI Model Discovery] Initial refresh completed with errors.');
+          });
+      }
     });
   } catch (err) {
     console.error('❌ Fatal startup error:', err.message);

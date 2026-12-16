@@ -1,5 +1,6 @@
 import { config } from '../config/index.js';
 import { providerRegistry } from './providerRegistry.js';
+import { modelDiscoveryRegistry } from './modelDiscovery.js';
 import {
   classifyAIError,
   createAIError,
@@ -60,12 +61,22 @@ function defaultSleep(ms, signal = null) {
   });
 }
 
-export function computeBackoffMs(attempt, { baseBackoffMs = 100, maxBackoffMs = 1000, retryAfterMs = null } = {}) {
+export function computeBackoffMs(
+  attempt,
+  { baseBackoffMs = 100, maxBackoffMs = 1000, retryAfterMs = null, jitterRatio = 0, randomFn = Math.random } = {}
+) {
+  let base;
   if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
-    return Math.min(maxBackoffMs, retryAfterMs);
+    base = Math.min(maxBackoffMs, retryAfterMs);
+  } else {
+    const exp = baseBackoffMs * (2 ** Math.max(0, attempt));
+    base = Math.min(maxBackoffMs, exp);
   }
-  const exp = baseBackoffMs * (2 ** Math.max(0, attempt));
-  return Math.min(maxBackoffMs, exp);
+  if (jitterRatio > 0 && base > 0) {
+    const jitter = Math.floor(base * Math.min(0.5, jitterRatio) * randomFn());
+    return Math.min(maxBackoffMs, base + jitter);
+  }
+  return base;
 }
 
 /**
@@ -185,6 +196,7 @@ export function createCircuitBreaker({
 export function createModelRouter({
   registry = providerRegistry,
   modelConfig = config.ai.modelConfig,
+  discoveryRegistry = modelDiscoveryRegistry,
   fallbackOrder = DEFAULT_FALLBACK_ORDER,
   circuitBreaker = createCircuitBreaker(),
   maxRetries = DEFAULT_RETRY_POLICY.maxRetries,
@@ -257,6 +269,25 @@ export function createModelRouter({
         providerId: owningProvider,
         explicitModel: raw
       };
+    }
+
+    // Check dynamically discovered & validated models from central modelDiscoveryRegistry
+    const discoveredProviders = discoveryRegistry?.getSnapshot?.()?.providers || [];
+    for (const p of discoveredProviders) {
+      const match = (p.models || []).find((m) => String(m.id || '').toLowerCase() === normalized);
+      if (match) {
+        if (normalizedProvider && normalizedProvider !== 'auto' && normalizedProvider !== p.id) {
+          throw createAIError('router', `Requested model "${raw}" does not belong to provider "${requestedProvider}".`, {
+            status: 400,
+            code: 'PROVIDER_MODEL_MISMATCH'
+          });
+        }
+        return {
+          mode: 'explicit',
+          providerId: p.id,
+          explicitModel: match.id
+        };
+      }
     }
 
     throw createAIError('router', `Requested model or provider "${raw}" is not supported.`, {
@@ -374,7 +405,19 @@ export function createModelRouter({
         continue;
       }
 
-      candidates.push({ providerId, explicitModel: null, isProbe: breakerCheck.isProbe });
+      const validatedIds = discoveryRegistry?.hasRefreshed?.()
+        ? discoveryRegistry.getValidatedModelIds(providerId)
+        : null;
+      if (validatedIds && validatedIds.length === 0) {
+        skipped.push({ providerId, reason: 'no_validated_models' });
+        continue;
+      }
+
+      candidates.push({
+        providerId,
+        explicitModel: validatedIds && validatedIds.length > 0 ? validatedIds[0] : null,
+        isProbe: breakerCheck.isProbe
+      });
     }
 
     if (candidates.length === 0) {
@@ -518,7 +561,8 @@ export function createModelRouter({
             const delayMs = computeBackoffMs(attempt, {
               baseBackoffMs,
               maxBackoffMs,
-              retryAfterMs: normalized.retryAfterMs
+              retryAfterMs: normalized.retryAfterMs,
+              jitterRatio: normalized.retryAfterMs != null ? 0 : 0.2
             });
             await sleep(delayMs, signal);
           }
@@ -526,6 +570,7 @@ export function createModelRouter({
 
         if (candidateError) {
           circuitBreaker.recordFailure(providerId, candidateError);
+          discoveryRegistry?.recordRuntimeFailure?.(providerId, candidateError);
           if (!firstFailedProvider) {
             firstFailedProvider = providerId;
           }

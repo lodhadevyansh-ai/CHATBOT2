@@ -216,8 +216,8 @@ export function createGeminiProvider({
       let emittedAnyChunk = false;
 
       const targetModels =
-        typeof model === 'string' && models.includes(model)
-          ? [model]
+        typeof model === 'string' && model.trim()
+          ? [model.trim()]
           : models;
 
       // 1. Primary SDK path across configured Gemini models (stops immediately on 401/403, abort, or partial emission)

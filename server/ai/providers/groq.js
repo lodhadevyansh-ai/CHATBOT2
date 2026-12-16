@@ -102,8 +102,8 @@ export function createGroqProvider({
       const groqTools = convertToolsForOpenAI(tools);
       const groqClient = createClient(apiKey, baseURL);
       const targetModels =
-        typeof model === 'string' && models.includes(model)
-          ? [model]
+        typeof model === 'string' && model.trim()
+          ? [model.trim()]
           : models;
 
       let lastError = null;
