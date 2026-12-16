@@ -234,42 +234,58 @@ export function Header({
 
                   {visibleProviders.map((prov) => {
                     const ProvIcon = PROVIDER_ICONS[prov.id] || SparklesIcon;
+                    const providerModels = Array.isArray(prov.models) ? prov.models : [];
+                    const unavailableTag =
+                      prov.status === 'provider_not_configured' || prov.configured === false
+                        ? 'Not configured'
+                        : prov.status === 'temporarily_unavailable'
+                          ? 'Temporarily unavailable'
+                          : 'No validated models';
                     return (
                       <div key={prov.id} className="model-provider-group">
                         <div className="model-provider-group-header">
                           <span>{prov.label}</span>
-                          {!prov.available && <span className="model-unavailable-tag">Unavailable</span>}
+                          {!prov.available && <span className="model-unavailable-tag">{unavailableTag}</span>}
                         </div>
-                        {(prov.models || []).map((mod) => {
-                          const isSelected = selectedModel === mod.id || (selectedModel === prov.id && mod.isDefault);
-                          const capTags = [
-                            mod.capabilities?.vision ? 'Vision' : null,
-                            mod.capabilities?.search ? 'Search' : null,
-                            mod.capabilities?.streaming ? 'Stream' : null
-                          ].filter(Boolean);
-                          return (
-                            <button
-                              key={mod.id}
-                              type="button"
-                              disabled={!prov.available}
-                              className={`custom-dropdown-item ${isSelected ? 'active' : ''} ${!prov.available ? 'disabled' : ''}`}
-                              onClick={() => {
-                                if (!prov.available) return;
-                                if (onSelectModel) onSelectModel(mod.id);
-                                setIsModelMenuOpen(false);
-                              }}
-                            >
-                              <ProvIcon size={14} />
-                              <div className="dropdown-item-meta">
-                                <span className="dropdown-item-title">{mod.label}</span>
-                                <span className="dropdown-item-sub">
-                                  {capTags.length > 0 ? capTags.join(' · ') : prov.subtitle}
-                                </span>
-                              </div>
-                              {isSelected && <span className="dropdown-check">✓</span>}
-                            </button>
-                          );
-                        })}
+                        {providerModels.length === 0 ? (
+                          <div className="model-menu-state" style={{ padding: '6px 12px', fontSize: 12, opacity: 0.75 }}>
+                            {prov.statusMessage || (prov.configured === false ? 'No API key configured for this provider.' : 'No validated models available.')}
+                          </div>
+                        ) : (
+                          providerModels.map((mod) => {
+                            const isModelSelectable = Boolean(prov.available) && mod.status !== 'unavailable' && mod.status !== 'validation_failed';
+                            const isSelected = selectedModel === mod.id || (selectedModel === prov.id && mod.isDefault);
+                            const capTags = [
+                              mod.capabilities?.vision ? 'Vision' : null,
+                              mod.capabilities?.search ? 'Search' : null,
+                              mod.capabilities?.streaming ? 'Stream' : null,
+                              mod.capabilities?.tools ? 'Tools' : null
+                            ].filter(Boolean);
+                            return (
+                              <button
+                                key={mod.id}
+                                type="button"
+                                disabled={!isModelSelectable}
+                                title={mod.id}
+                                className={`custom-dropdown-item ${isSelected ? 'active' : ''} ${!isModelSelectable ? 'disabled' : ''}`}
+                                onClick={() => {
+                                  if (!isModelSelectable) return;
+                                  if (onSelectModel) onSelectModel(mod.id);
+                                  setIsModelMenuOpen(false);
+                                }}
+                              >
+                                <ProvIcon size={14} />
+                                <div className="dropdown-item-meta">
+                                  <span className="dropdown-item-title">{mod.label}</span>
+                                  <span className="dropdown-item-sub">
+                                    {capTags.length > 0 ? capTags.join(' · ') : prov.subtitle}
+                                  </span>
+                                </div>
+                                {isSelected && <span className="dropdown-check">✓</span>}
+                              </button>
+                            );
+                          })
+                        )}
                       </div>
                     );
                   })}

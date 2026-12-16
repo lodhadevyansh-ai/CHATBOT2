@@ -14,6 +14,11 @@ import { agentProfileRegistry, GENERAL_PROFILE_ID } from '../agents/profiles/ind
 import { runDeepResearch } from '../agents/deepResearch/index.js';
 import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWebSearchResults as searchServiceFetchWebResults } from '../ai/searchService.js';
+import {
+  weatherTool,
+  detectWeatherQuery,
+  extractWeatherLocations
+} from '../tools/weather.js';
 import { getOfflineCodeAnalysis } from './offlineCodeAnalysis.js';
 import {
   detectCodeLanguage,
@@ -193,7 +198,8 @@ export function isCurrentInfoQuery(prompt, history = []) {
   // 5. Open Broad Real-Time / World News Queries
   const broadNewsPatterns = [
     /\b(world|international|national|global|top|breaking|today'?s?)\s+(news|headlines|updates|stories|developments|events)\b/i,
-    /\b(latest|recent)\s+(world|international|national|global|tech|technology|ai|business|stock\s+market|sports|cricket|football|election|earthquake|flood|floods|cyclone|disaster|government)\s*(news|headlines|updates|stories|developments)?\b/i,
+    /\b(latest|recent)\s+(major\s+)?(world|international|national|global|tech|technology|ai|business|stock\s+market|sports|cricket|football|election|earthquake|flood|floods|cyclone|disaster|government)\s*(news|headlines|updates|stories|developments)?\b/i,
+    /\b(latest|recent)\s+(developments?|updates?|news|breakthroughs?)\s+(in|on|about|around)\b/i,
     /\bwhat'?s?\s+(happening|going\s+on)\b/i,
     /\bwhat\s+(happened|occurred|transpired)\b/i,
     /\b(give\s+me|tell\s+me|show\s+me)\s+(today'?s?|the\s+latest|breaking)\s*(news|headlines|updates|stories)?\b/i,
@@ -567,8 +573,84 @@ export function generateAIResponse(
       streamed: false
     };
 
+    // PATH W: Live Weather Grounding (Open-Meteo / OpenWeatherMap) — works with ALL providers
+    const isWeatherQuery = detectWeatherQuery(prompt);
+    if (isWeatherQuery) {
+      const locations = extractWeatherLocations(prompt);
+      if (locations.length > 0) {
+        console.log(`[Weather Pipeline] Fetching live weather for: ${locations.join(', ')}`);
+        const wxResults = await Promise.allSettled(
+          locations.map((loc) => weatherTool.execute({ location: loc, units: 'metric' }, { signal }))
+        );
+
+        const weatherBlocks = wxResults.map((res, idx) => {
+          const locLabel = locations[idx];
+          if (res.status === 'rejected') {
+            return `Location "${locLabel}": LIVE WEATHER UNAVAILABLE (${res.reason?.message || 'API error'}). Do NOT fabricate weather data for this location.`;
+          }
+          const w = res.value;
+          if (w?.ambiguous) {
+            const options = (w.candidates || []).map((c) => c.name).join('; ');
+            return `Location "${locLabel}" is AMBIGUOUS. Ask the user to clarify which location they mean from: ${options}.`;
+          }
+          const forecastSummary = Array.isArray(w.forecast) && w.forecast.length > 0
+            ? w.forecast
+                .slice(0, 5)
+                .map((d) => `  - ${d.date}: ${d.condition}, High ${d.tempMax}${w.temperatureUnit} / Low ${d.tempMin}${w.temperatureUnit}, Precip ${d.precipitationMm ?? 0}mm (${d.precipitationProbabilityPercent ?? 'N/A'}% chance)`)
+                .join('\n')
+            : '  - Forecast unavailable';
+          return [
+            `Location: ${w.location} (Source: ${w.source} | Timezone: ${w.timezone || 'local'} | Observed At: ${w.observedAt || 'N/A'})`,
+            `CURRENT CONDITIONS: ${w.temperature}${w.temperatureUnit} (feels like ${w.feelsLike ?? 'N/A'}${w.temperatureUnit}), ${w.condition}, Humidity: ${w.humidityPercent ?? 'N/A'}%, Wind: ${w.windSpeed ?? 'N/A'} ${w.windUnit}, Precipitation: ${w.precipitationMm ?? 0} mm`,
+            `FORECAST (distinct from current conditions):\n${forecastSummary}`
+          ].join('\n');
+        });
+
+        const weatherContext = [
+          'LIVE WEATHER DATA RETRIEVED FROM OFFICIAL WEATHER API (USE ONLY THESE VALUES, NEVER FABRICATE):',
+          'Clearly distinguish CURRENT CONDITIONS from FORECAST periods, include local date/time, temperature, apparent temperature, conditions, humidity, wind, precipitation, and cite the source.',
+          ...weatherBlocks
+        ].join('\n\n');
+
+        try {
+          const wxSynth = await routeWithContext({
+            requestedModel: modelProvider || 'auto',
+            requestedProvider,
+            prompt,
+            history,
+            documents,
+            retrievedChunks,
+            citationRegistry,
+            images: imageParts,
+            memories: userMemories,
+            profileInstructions,
+            languageInstruction: langInstruction,
+            searchContext: weatherContext,
+            isSearchGrounded: true,
+            stream,
+            onToken: wrappedOnToken,
+            signal
+          });
+          aiResult = wxSynth.text;
+          responseMeta = {
+            provider: wxSynth.provider || null,
+            model: wxSynth.model || null,
+            usage: wxSynth.usage || null,
+            fallbackFrom: wxSynth.fallbackFrom ?? null,
+            streamed: Boolean(wxSynth.streamed)
+          };
+          responseSource = `Live Weather + ${wxSynth.provider}:${wxSynth.model}`;
+        } catch (err) {
+          if (signal?.aborted || err?.callerAborted || err?.partialOutput || streamedAnyChunk) {
+            throw err;
+          }
+          routingError = err;
+        }
+      }
+    }
+
     // PATH B: Real-Time Search Routing Pipeline
-    if (isCurrentInfo) {
+    if (!aiResult && isCurrentInfo) {
       console.log(`[Real-Time Pipeline] 🚀 Started processing current-information query: "${prompt}"`);
 
       // Step 1: Try Native Search Grounding via capability-aware modelRouter (requiresSearch: true)
@@ -634,6 +716,7 @@ export function generateAIResponse(
           try {
             const synthRes = await routeWithContext({
               requestedModel: modelProvider || 'auto',
+              requestedProvider,
               prompt,
               history,
               documents,

@@ -99,15 +99,15 @@
       "meta-llama/llama-3.3-70b-instruct:free": { "inputPer1M": 0, "outputPer1M": 0 }
     },
     "endpoint": "https://openrouter.ai/api/v1/chat/completions",
-    "timeoutMs": 6000,
+    "timeoutMs": 20000,
     "maxContextTokens": 32768,
     "capabilities": {
       "vision": false,
       "search": false,
       "searchGrounding": false,
       "longContext": false,
-      "tools": false,
-      "streaming": false
+      "tools": true,
+      "streaming": true
     }
   }
 }
