@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import './CodeAssistantModal.css';
 import { ZapIcon, BrainIcon, BugIcon, SparklesIcon, AnalyticsIcon } from './Icons';
 
@@ -71,7 +71,77 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
   const [errorMsg, setErrorMsg] = useState(null);
   const [copiedText, setCopiedText] = useState(false);
 
+  // Phase 5 Upgrade A: Sandboxed Code Execution state
+  const [sandboxInfo, setSandboxInfo] = useState({ enabled: false, available: false, reason: null, languages: [] });
+  const [stdin, setStdin] = useState('');
+  const [isRunningCode, setIsRunningCode] = useState(false);
+  const [executionResult, setExecutionResult] = useState(null);
+  const [executionError, setExecutionError] = useState(null);
+  const execAbortRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen || !token) return;
+    let active = true;
+    fetch('/api/code-execution/languages', {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data) setSandboxInfo(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen, token]);
+
   if (!isOpen) return null;
+
+  const runnableLangIds = new Set(
+    (sandboxInfo.languages || []).filter((l) => l.available).map((l) => l.id)
+  );
+  const canRunCurrentLang = Boolean(token && sandboxInfo.enabled && sandboxInfo.available && runnableLangIds.has(language));
+
+  const handleRunCode = async () => {
+    if (!code.trim() || !canRunCurrentLang || isRunningCode) return;
+    setIsRunningCode(true);
+    setExecutionError(null);
+    setExecutionResult(null);
+    const controller = new AbortController();
+    execAbortRef.current = controller;
+    try {
+      const res = await fetch('/api/code-execution/run', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ language, code, stdin }),
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Execution failed (${res.status}).`);
+      }
+      setExecutionResult(data.execution || null);
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        setExecutionError('Execution stopped by user.');
+      } else {
+        setExecutionError(err?.message || 'Sandbox execution failed.');
+      }
+    } finally {
+      if (execAbortRef.current === controller) execAbortRef.current = null;
+      setIsRunningCode(false);
+    }
+  };
+
+  const handleStopExecution = () => {
+    if (execAbortRef.current) {
+      execAbortRef.current.abort();
+      execAbortRef.current = null;
+    }
+  };
 
   const handleSelectSample = (sample) => {
     setCode(sample.code);
@@ -409,6 +479,92 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
                     </div>
                   </div>
                 )}
+
+                {/* Phase 5 Upgrade A: Explicit Sandboxed Code Execution Controls & Output */}
+                <div className="analysis-card" style={{ marginTop: '12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <h4 style={{ margin: 0 }}>🐳 Isolated Sandbox Execution</h4>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      {isRunningCode ? (
+                        <button type="button" className="btn-clear-code" onClick={handleStopExecution}>
+                          ⏹️ Stop Execution
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-send-chat"
+                          onClick={handleRunCode}
+                          disabled={!canRunCurrentLang || !code.trim()}
+                          title={
+                            !token
+                              ? 'Sign in to run code in sandbox'
+                              : !sandboxInfo.available
+                                ? (sandboxInfo.reason || 'Sandbox unavailable')
+                                : !runnableLangIds.has(language)
+                                  ? `Select a supported sandbox language (${Array.from(runnableLangIds).join(', ')})`
+                                  : 'Run code inside isolated Docker container'
+                          }
+                        >
+                          ▶️ Run Code
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {!sandboxInfo.available && (
+                    <p className="card-text" style={{ marginTop: '6px', opacity: 0.8, fontSize: '0.82rem' }}>
+                      {sandboxInfo.reason || 'Sandboxed code execution is currently disabled or Docker is unavailable.'}
+                    </p>
+                  )}
+
+                  {sandboxInfo.available && (
+                    <div style={{ marginTop: '6px' }}>
+                      <label htmlFor="sandbox-stdin" style={{ fontSize: '0.78rem', opacity: 0.85 }}>
+                        Optional Standard Input (stdin):
+                      </label>
+                      <textarea
+                        id="sandbox-stdin"
+                        rows={2}
+                        value={stdin}
+                        onChange={(e) => setStdin(e.target.value)}
+                        placeholder="Optional input passed to stdin..."
+                        style={{ width: '100%', marginTop: '4px', fontFamily: 'monospace', fontSize: '0.8rem' }}
+                      />
+                    </div>
+                  )}
+
+                  {executionError && (
+                    <div style={{ marginTop: '6px', color: '#ef4444', fontSize: '0.82rem' }}>⚠️ {executionError}</div>
+                  )}
+
+                  {executionResult && (
+                    <div style={{ marginTop: '8px', fontSize: '0.82rem' }}>
+                      <div>
+                        <strong>Status:</strong> {executionResult.status}
+                        {' · '}
+                        <strong>Exit Code:</strong> {executionResult.exitCode ?? '—'}
+                        {' · '}
+                        <strong>Duration:</strong> {executionResult.durationMs}ms
+                        {executionResult.compiled && executionResult.compiled !== 'not_applicable' && (
+                          <> · <strong>Compile:</strong> {executionResult.compiled}</>
+                        )}
+                      </div>
+                      {executionResult.error && (
+                        <div style={{ color: '#f59e0b', marginTop: '4px' }}>⚠️ {executionResult.error}</div>
+                      )}
+                      <div style={{ marginTop: '6px' }}>
+                        <strong>stdout:</strong>
+                        <pre className="code-block-pre"><code>{executionResult.stdout || '(empty)'}</code></pre>
+                      </div>
+                      {executionResult.stderr && (
+                        <div style={{ marginTop: '6px' }}>
+                          <strong>stderr:</strong>
+                          <pre className="code-block-pre"><code>{executionResult.stderr}</code></pre>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>

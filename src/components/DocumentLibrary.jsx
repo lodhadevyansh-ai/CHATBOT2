@@ -40,10 +40,29 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
   const [busyDocId, setBusyDocId] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [quota, setQuota] = useState(null);
+  const [ocrStatus, setOcrStatus] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [uploadError, setUploadError] = useState(null);
   const [uploadNotice, setUploadNotice] = useState(null);
   const fileInputRef = useRef(null);
+
+  const fetchOcrStatus = useCallback(async () => {
+    if (!token) {
+      setOcrStatus(null);
+      return;
+    }
+    try {
+      const res = await fetch('/api/documents/ocr-status', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setOcrStatus(data.ocr || null);
+      }
+    } catch {
+      // Non-fatal OCR status refresh failure
+    }
+  }, [token]);
 
   const fetchQuota = useCallback(async () => {
     if (!token) {
@@ -109,8 +128,9 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
       setConfirmDeleteId(null);
       fetchDocuments(1);
       fetchQuota();
+      fetchOcrStatus();
     }
-  }, [isOpen, token, fetchDocuments, fetchQuota]);
+  }, [isOpen, token, fetchDocuments, fetchQuota, fetchOcrStatus]);
 
   if (!isOpen) return null;
 
@@ -296,6 +316,20 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
                 <span>
                   Daily embeds: {quota.embeddingOpsToday?.used ?? 0}/{quota.embeddingOpsToday?.limit ?? '—'}
                 </span>
+                {ocrStatus && (
+                  <>
+                    <span>•</span>
+                    <span
+                      title={
+                        ocrStatus.available
+                          ? `Scanned PDF OCR ready (${ocrStatus.engine || 'tesseract'}${ocrStatus.engineVersion ? ` ${ocrStatus.engineVersion}` : ''})`
+                          : ocrStatus.reason || 'Scanned PDF OCR is not available'
+                      }
+                    >
+                      OCR: {ocrStatus.available ? 'Ready' : ocrStatus.enabled ? 'Unavailable' : 'Disabled'}
+                    </span>
+                  </>
+                )}
               </div>
             )}
 
@@ -335,6 +369,30 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
                         <span className={`doclib-status doclib-status-${doc.status || 'uploaded'}`}>
                           {formatStatusLabel(doc.status)}
                         </span>
+                        {doc.ocr?.required && doc.ocr.status === 'completed' && (
+                          <span
+                            className="doclib-status doclib-status-completed"
+                            title={`Extracted via ${doc.ocr.engine || 'OCR'}${doc.ocr.engineVersion ? ` (${doc.ocr.engineVersion})` : ''}`}
+                          >
+                            OCR: {doc.ocr.pageCount || 1} page{doc.ocr.pageCount === 1 ? '' : 's'}
+                          </span>
+                        )}
+                        {doc.ocr?.required && doc.ocr.status === 'unavailable' && (
+                          <span
+                            className="doclib-status doclib-status-failed"
+                            title={doc.ocr.error || 'Scanned PDF requires OCR, which is currently unavailable.'}
+                          >
+                            OCR Unavailable
+                          </span>
+                        )}
+                        {doc.ocr?.required && doc.ocr.status === 'failed' && (
+                          <span
+                            className="doclib-status doclib-status-failed"
+                            title={doc.ocr.error || 'OCR processing failed for scanned pages.'}
+                          >
+                            OCR Failed
+                          </span>
+                        )}
                       </div>
                       <div className="doclib-item-meta">
                         <span>{formatFileSize(doc.size)}</span>

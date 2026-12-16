@@ -12,6 +12,7 @@ import {
   serializeDocument
 } from '../services/documentIngestionService.js';
 import { getUserQuotaSummary } from '../services/documentQuotaService.js';
+import { ocrService } from '../services/ocrService.js';
 
 const VALID_STATUSES = new Set(['uploaded', 'processing', 'completed', 'failed']);
 const MAX_MULTIPART_BODY_BYTES = DOCUMENT_UPLOAD_LIMITS.maxBytes + 512 * 1024;
@@ -323,6 +324,24 @@ export function createDocumentsRouter({
         error: message,
         code: err?.code || (status === 500 ? 'INTERNAL_ERROR' : 'DELETE_ERROR')
       });
+    }
+  });
+
+  // GET /api/documents/ocr-status — Safe OCR capability check (never exposes host binary paths)
+  router.get('/ocr-status', requireAuth, async (_req, res) => {
+    try {
+      const status = await ocrService.checkAvailability();
+      return res.json({
+        ocr: {
+          enabled: status.enabled,
+          available: status.available,
+          engine: status.engine,
+          engineVersion: status.engineVersion,
+          reason: status.reason
+        }
+      });
+    } catch {
+      return res.status(500).json({ error: 'Failed to check OCR availability.' });
     }
   });
 

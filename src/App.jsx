@@ -2514,6 +2514,8 @@ function App() {
         speechPitch={speechPitch}
         onChangeSpeechPitch={setSpeechPitch}
         availableVoices={availableVoices}
+        token={token}
+        onSendTranscript={(text) => handleSendMessage(text, [])}
       />
 
       <RealTimeStatusModal

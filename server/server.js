@@ -13,6 +13,11 @@ import imagesRoutes from './routes/images.js';
 import languagesRoutes from './routes/languages.js';
 import promptsRoutes from './routes/prompts.js';
 import searchRoutes from './routes/search.js';
+import codeExecutionRoutes from './routes/codeExecution.js';
+import voiceRoutes from './routes/voice.js';
+import { loadSandboxConfig } from './services/codeSandboxService.js';
+import { loadOcrConfig } from './services/ocrService.js';
+import { loadSpeechConfig } from './services/speechService.js';
 import { connectDB, getReadinessStatus } from './db/mongo.js';
 import { config } from './config/index.js';
 import { securityHeaders } from './middleware/securityHeaders.js';
@@ -63,6 +68,8 @@ app.use('/api/images', imagesRoutes);
 app.use('/api/languages', languagesRoutes);
 app.use('/api/prompts', promptsRoutes);
 app.use('/api/search', searchRoutes);
+app.use('/api/code-execution', codeExecutionRoutes);
+app.use('/api/voice', voiceRoutes);
 
 // Liveness endpoint (process is alive)
 app.get('/api/health', (req, res) => {
@@ -71,6 +78,11 @@ app.get('/api/health', (req, res) => {
     time: new Date().toISOString(),
     realtime: {
       socketConnectedCount: connectedUsers.size
+    },
+    optionalFeatures: {
+      codeSandboxEnabled: loadSandboxConfig().enabled,
+      ocrEnabled: loadOcrConfig().enabled,
+      serverSpeechEnabled: loadSpeechConfig().enabled
     }
   });
 });

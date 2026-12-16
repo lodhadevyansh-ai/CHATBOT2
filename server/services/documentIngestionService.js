@@ -7,6 +7,7 @@ import {
   validateDocumentUpload,
   extractDocumentPages
 } from './fileParserService.js';
+import { ocrService } from './ocrService.js';
 import { chunkDocumentPages, DEFAULT_CHUNKER_CONFIG } from '../rag/chunker.js';
 import { embeddingService, validateVector } from './embeddingService.js';
 import {
@@ -59,6 +60,19 @@ export function serializeDocument(doc) {
           error: doc.summary.error || null
         }
       : { text: null, status: 'pending', provider: null, model: null, generatedAt: null, error: null },
+    ocr: doc.ocr
+      ? {
+          attempted: Boolean(doc.ocr.attempted),
+          completed: Boolean(doc.ocr.completed),
+          required: Boolean(doc.ocr.required),
+          status: doc.ocr.status || 'not_needed',
+          pageCount: doc.ocr.pageCount || 0,
+          engine: doc.ocr.engine || null,
+          engineVersion: doc.ocr.engineVersion || null,
+          processedAt: doc.ocr.processedAt ? new Date(doc.ocr.processedAt).toISOString() : null,
+          error: doc.ocr.error || null
+        }
+      : { attempted: false, completed: false, required: false, status: 'not_needed', pageCount: 0, engine: null, engineVersion: null, processedAt: null, error: null },
     embeddingProvider: doc.embeddingProvider || null,
     embeddingModel: doc.embeddingModel || null,
     error: doc.error || null,
@@ -173,8 +187,14 @@ export async function processDocumentById({
   maxExtractedChars = DOCUMENT_UPLOAD_LIMITS.maxExtractedChars,
   pdfExtractor = null,
   docxExtractor = null,
+  ocrSvc = ocrService,
   preserveExistingOnFailure = false,
-  quotaConfig = null
+  quotaConfig = null,
+  documentRepo = DocumentRepo,
+  attachmentRepo = AttachmentRepo,
+  chunkRepo = DocumentChunkRepo,
+  documentModel = Document,
+  consumeEmbeddingQuotaFn = consumeEmbeddingQuota
 }) {
   const lockKey = String(documentId);
   if (inFlightDocuments.has(lockKey)) {
@@ -184,7 +204,7 @@ export async function processDocumentById({
     throw err;
   }
 
-  const existing = await DocumentRepo.findByIdForUser(documentId, userId);
+  const existing = await documentRepo.findByIdForUser(documentId, userId);
   if (!existing) {
     const err = new Error('Document not found.');
     err.code = 'DOCUMENT_NOT_FOUND';
@@ -197,12 +217,12 @@ export async function processDocumentById({
 
   inFlightDocuments.add(lockKey);
   try {
-    await DocumentRepo.updateStatusForUser(documentId, userId, {
+    await documentRepo.updateStatusForUser(documentId, userId, {
       status: 'processing',
       error: null
     });
 
-    const stored = await AttachmentRepo.readBytesForUser(existing.attachmentId, userId);
+    const stored = await attachmentRepo.readBytesForUser(existing.attachmentId, userId);
     const buffer = stored?.buffer;
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
       const err = new Error('Stored attachment bytes could not be read.');
@@ -211,12 +231,105 @@ export async function processDocumentById({
     }
 
     const format = resolveFormatFromDoc(existing);
-    const { pages, pageCount, extractedTextLength } = await extractDocumentPages(buffer, {
-      format,
-      maxExtractedChars,
-      pdfExtractor,
-      docxExtractor
-    });
+    let extractedPages = [];
+    let pageCount = null;
+    let extractedTextLength = 0;
+    let ocrMeta = {
+      attempted: false,
+      completed: false,
+      required: false,
+      status: 'not_needed',
+      pageCount: 0,
+      engine: null,
+      engineVersion: null,
+      processedAt: null,
+      error: null
+    };
+
+    try {
+      const extracted = await extractDocumentPages(buffer, {
+        format,
+        maxExtractedChars,
+        pdfExtractor,
+        docxExtractor
+      });
+      extractedPages = extracted.pages;
+      pageCount = extracted.pageCount;
+      extractedTextLength = extracted.extractedTextLength;
+    } catch (extractErr) {
+      // For fully scanned PDFs where normal text extraction yields no text, allow OCR to attempt page 1..N
+      if (
+        format === 'pdf' &&
+        (extractErr?.code === 'EMPTY_EXTRACTED_TEXT' ||
+          extractErr?.code === 'EMPTY_TEXT' ||
+          extractErr?.code === 'EMPTY_TEXT_LAYER')
+      ) {
+        extractedPages = [{ page: 1, text: '' }];
+        pageCount = 1;
+        extractedTextLength = 0;
+      } else {
+        throw extractErr;
+      }
+    }
+
+    // Phase 5 Upgrade B: Detect scanned pages in PDFs and run local OCR ONLY on pages needing it
+    if (format === 'pdf' && ocrSvc) {
+      // extractDocumentPages omits empty pages from `extractedPages` while preserving `pageCount`.
+      // Reconstruct the full 1..pageCount list so blank/scanned pages in mixed PDFs are detected.
+      if (typeof pageCount === 'number' && pageCount > 0) {
+        const byPage = new Map(extractedPages.map((p) => [p.page, p]));
+        const fullPages = [];
+        for (let pNum = 1; pNum <= pageCount; pNum += 1) {
+          fullPages.push(byPage.get(pNum) || { page: pNum, text: '' });
+        }
+        extractedPages = fullPages;
+      }
+      const pagesNeedingOcr = ocrSvc.identifyPagesNeedingOcr(extractedPages);
+      if (pagesNeedingOcr.length > 0) {
+        ocrMeta.required = true;
+        try {
+          const ocrRes = await ocrSvc.runPdfOcrForPages({
+            pdfBuffer: buffer,
+            pagesToOcr: pagesNeedingOcr,
+            userId
+          });
+          extractedPages = ocrSvc.mergeExtractedAndOcrPages(extractedPages, ocrRes.pageTextMap);
+          extractedTextLength = extractedPages.reduce((sum, p) => sum + String(p.text || '').length, 0);
+          ocrMeta = {
+            attempted: ocrRes.attempted,
+            completed: ocrRes.completed,
+            required: true,
+            status: 'completed',
+            pageCount: ocrRes.ocrPageCount,
+            engine: ocrRes.engine,
+            engineVersion: ocrRes.engineVersion,
+            processedAt: new Date(),
+            error: null
+          };
+        } catch (ocrErr) {
+          const isUnavail = ocrErr?.code === 'OCR_UNAVAILABLE';
+          ocrMeta = {
+            attempted: !isUnavail,
+            completed: false,
+            required: true,
+            status: isUnavail ? 'unavailable' : 'failed',
+            pageCount: 0,
+            engine: 'tesseract',
+            engineVersion: null,
+            processedAt: new Date(),
+            error: sanitizeSafeErrorMessage(ocrErr)
+          };
+          // Persist honest OCR status; if there is still normal text from other pages (mixed PDF), continue non-destructively!
+          await documentModel.updateOne({ _id: documentId, userId }, { $set: { ocr: ocrMeta } }).catch(() => {});
+          if (extractedTextLength === 0) {
+            throw ocrErr;
+          }
+        }
+      }
+    }
+
+    const pages = extractedPages.filter((p) => String(p?.text || '').trim().length > 0);
+    await documentModel.updateOne({ _id: documentId, userId }, { $set: { ocr: ocrMeta } }).catch(() => {});
 
     const chunks = chunkDocumentPages(pages, chunkerOptions);
     if (chunks.length === 0) {
@@ -227,7 +340,7 @@ export async function processDocumentById({
 
     // Enforce per-document chunk quota and daily embedding quota BEFORE calling embedding provider.
     assertChunkCountQuotaAllowed(chunks.length, { quotaConfig });
-    await consumeEmbeddingQuota(userId, chunks.length, { quotaConfig });
+    await consumeEmbeddingQuotaFn(userId, chunks.length, { quotaConfig });
 
     // Generate ALL new embeddings in memory before touching existing stored chunks.
     let expectedDimensions = null;
@@ -267,11 +380,11 @@ export async function processDocumentById({
       };
     });
 
-    await DocumentChunkRepo.replaceForDocument(userId, existing._id, embeddedChunks, {
+    await chunkRepo.replaceForDocument(userId, existing._id, embeddedChunks, {
       preservePreviousOnFailure: preserveExistingOnFailure
     });
 
-    const completed = await DocumentRepo.updateStatusForUser(documentId, userId, {
+    const completed = await documentRepo.updateStatusForUser(documentId, userId, {
       status: 'completed',
       pageCount,
       extractedTextLength,
@@ -291,7 +404,7 @@ export async function processDocumentById({
 
     if (preserveExistingOnFailure && previousStatus === 'completed' && previousChunkCount > 0) {
       // Safe reprocessing rollback: keep existing usable chunks intact and record last error.
-      const restored = await DocumentRepo.updateStatusForUser(documentId, userId, {
+      const restored = await documentRepo.updateStatusForUser(documentId, userId, {
         status: 'completed',
         chunkCount: previousChunkCount,
         error: `Reprocessing failed (existing chunks preserved): ${safeMessage}`.slice(0, 300)
@@ -307,12 +420,12 @@ export async function processDocumentById({
 
     // Initial ingestion failure: remove any partial chunks while preserving original Attachment in GridFS.
     try {
-      await DocumentChunkRepo.deleteByDocumentForUser(documentId, userId);
+      await chunkRepo.deleteByDocumentForUser(documentId, userId);
     } catch {
       // Best-effort cleanup; document status will still be marked failed.
     }
 
-    const failedDoc = await DocumentRepo.updateStatusForUser(documentId, userId, {
+    const failedDoc = await documentRepo.updateStatusForUser(documentId, userId, {
       status: 'failed',
       chunkCount: 0,
       error: safeMessage,
