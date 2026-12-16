@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import express from 'express';
+import http from 'node:http';
+import { createVoiceRouter } from '../server/routes/voice.js';
 import {
   createSpeechService,
   validateAudioUpload,
@@ -239,4 +242,36 @@ test('Phase 5 Optional C — frontend voiceState helpers handle browser fallback
   });
   assert.equal(ttsRes.provider, 'openai');
   assert.equal(ttsRes.voice, 'alloy');
+});
+
+test('Phase 5 Optional C — voice routes load cleanly and enforce JWT authentication on all endpoints', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/voice', createVoiceRouter());
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const statusRes = await fetch(`${baseUrl}/api/voice/status`);
+    assert.equal(statusRes.status, 401);
+
+    const transcribeRes = await fetch(`${baseUrl}/api/voice/transcribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioBase64: '', mimeType: 'audio/wav' })
+    });
+    assert.equal(transcribeRes.status, 401);
+
+    const synthRes = await fetch(`${baseUrl}/api/voice/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Hello' })
+    });
+    assert.equal(synthRes.status, 401);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

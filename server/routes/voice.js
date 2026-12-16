@@ -11,9 +11,9 @@
  */
 
 import express from 'express';
-import { requireAuth } from '../middleware/authMiddleware.js';
-import { aiLimiter } from '../middleware/rateLimiter.js';
-import { validateBody } from '../middleware/validateRequest.js';
+import { requireAuth } from '../middleware/requireAuth.js';
+import { aiLimiter } from '../middleware/rateLimit.js';
+import { validateBody } from '../middleware/validate.js';
 import { speechService, SPEECH_LIMIT_DEFAULTS } from '../services/speechService.js';
 
 function parseMultipartSingleAudio(bodyBuffer, contentTypeHeader) {
