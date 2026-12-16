@@ -48,6 +48,17 @@ export function serializeDocument(doc) {
     pageCount: typeof doc.pageCount === 'number' ? doc.pageCount : null,
     extractedTextLength: doc.extractedTextLength || 0,
     chunkCount: doc.chunkCount || 0,
+    tablesCount: doc.tablesCount || 0,
+    summary: doc.summary
+      ? {
+          text: doc.summary.text || null,
+          status: doc.summary.status || 'pending',
+          provider: doc.summary.provider || null,
+          model: doc.summary.model || null,
+          generatedAt: doc.summary.generatedAt ? new Date(doc.summary.generatedAt).toISOString() : null,
+          error: doc.summary.error || null
+        }
+      : { text: null, status: 'pending', provider: null, model: null, generatedAt: null, error: null },
     embeddingProvider: doc.embeddingProvider || null,
     embeddingModel: doc.embeddingModel || null,
     error: doc.error || null,

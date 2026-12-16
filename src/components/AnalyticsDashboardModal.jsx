@@ -54,11 +54,13 @@ export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
     };
   }, [isOpen, autoRefresh, fetchAnalytics]);
 
-  const handleExport = async () => {
+  const handleExport = async (format = 'json') => {
     try {
       const headers = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('/api/analytics/export', { headers });
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const urlPath = `/api/analytics/export?format=${encodeURIComponent(format)}&timeRange=${encodeURIComponent(timeRange)}&timezone=${encodeURIComponent(tz)}`;
+      const res = await fetch(urlPath, { headers });
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         throw new Error(errJson.error || `HTTP ${res.status}`);
@@ -67,7 +69,7 @@ export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `chatbot-analytics-report-${Date.now()}.json`;
+      link.download = `chatbot-analytics-report-${Date.now()}.${format === 'csv' ? 'csv' : 'json'}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -204,8 +206,11 @@ export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
               Live Polling
             </label>
 
-            <button className="export-btn" onClick={handleExport} title="Download JSON Analytics Summary">
+            <button className="export-btn" onClick={() => handleExport('json')} title="Download JSON Analytics Summary">
               📥 Export JSON
+            </button>
+            <button className="export-btn" onClick={() => handleExport('csv')} title="Download CSV Analytics Summary">
+              📊 Export CSV
             </button>
           </div>
         </div>

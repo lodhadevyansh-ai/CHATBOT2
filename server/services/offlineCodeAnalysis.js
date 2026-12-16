@@ -6,22 +6,15 @@
  * Every output is explicitly labelled as Offline Code Analysis (Not AI-Generated).
  */
 
+import { detectCodeLanguage } from './codeAnalysis.js';
+
 export const OFFLINE_CODE_ANALYSIS_BANNER =
   '> ⚠️ **Offline Code Analysis (Local Heuristic — Not AI-Generated)**\n' +
-  '> External AI providers (Gemini, OpenAI, Groq, OpenRouter) were unavailable, so this output was generated locally using basic static pattern heuristics. Results are approximate and limited to simple structural checks.\n\n';
+  '> External AI providers were unavailable, so this output was generated locally using basic static pattern heuristics (loop nesting, assignment-in-condition, max=0 init). Code was NOT compiled or executed.\n\n';
 
 export function detectLanguage(code, langInput) {
-  if (langInput && langInput !== 'auto') return langInput;
-  const c = String(code || '').toLowerCase();
-  if (c.includes('#include') || c.includes('std::') || c.includes('vector<')) return 'cpp';
-  if (c.includes('def ') || (c.includes('import ') && c.includes(':')) || c.includes('print(')) return 'python';
-  if (c.includes('public class') || c.includes('system.out.println')) return 'java';
-  if (c.includes('interface ') || c.includes(': string') || c.includes(': number')) return 'typescript';
-  if (c.includes('function') || c.includes('const ') || c.includes('let ') || c.includes('console.log')) return 'javascript';
-  if (c.includes('fn ') || c.includes('let mut ')) return 'rust';
-  if (c.includes('package main') || c.includes('func ')) return 'go';
-  if (c.includes('select ') && c.includes('from ')) return 'sql';
-  return 'code';
+  const detected = detectCodeLanguage({ code, explicitLanguage: langInput || 'auto' });
+  return detected.language === 'unknown' ? 'code' : detected.language;
 }
 
 export function getOfflineCodeAnalysis(code, language = 'auto', mode = 'full') {

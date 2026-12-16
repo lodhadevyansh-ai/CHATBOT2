@@ -42,6 +42,22 @@ const attachmentSchema = new mongoose.Schema(
       type: String,
       default: ''
     },
+    kind: {
+      type: String,
+      enum: ['upload', 'generated_image'],
+      default: 'upload'
+    },
+    generationMeta: {
+      provider: { type: String, default: null, maxlength: 64 },
+      model: { type: String, default: null, maxlength: 100 },
+      fallbackFrom: { type: String, default: null, maxlength: 64 },
+      promptSummary: { type: String, default: null, maxlength: 300 },
+      revisedPrompt: { type: String, default: null, maxlength: 500 },
+      width: { type: Number, default: null, min: 1 },
+      height: { type: Number, default: null, min: 1 },
+      status: { type: String, enum: ['completed', 'failed', null], default: null },
+      conversationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Conversation', default: null }
+    },
     legacyId: {
       type: String,
       default: undefined
@@ -53,6 +69,7 @@ const attachmentSchema = new mongoose.Schema(
 );
 
 attachmentSchema.index({ userId: 1, createdAt: -1 });
+attachmentSchema.index({ userId: 1, kind: 1, createdAt: -1 });
 attachmentSchema.index({ legacyId: 1 }, { unique: true, sparse: true });
 
 const Attachment =

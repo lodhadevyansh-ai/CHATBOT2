@@ -10,13 +10,14 @@ import { buildExecutionOwnerKey } from '../agents/executionContext.js';
 import { confirmationManager } from '../agents/confirmationPolicy.js';
 import { agentProfileRegistry, GENERAL_PROFILE_ID } from '../agents/profiles/index.js';
 import Document from '../models/Document.js';
+import TranslationHistory from '../models/TranslationHistory.js';
 import { normalizeDocumentScope } from '../rag/chatRetrievalService.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { optionalAuth } from '../middleware/optionalAuth.js';
 import { aiLimiter, guestGenerateLimiter } from '../middleware/rateLimit.js';
 import { validateBody, validateQuery } from '../middleware/validate.js';
 import { generateAIResponse, generateAIResponseStream, processCodeAssistantTaskDetailed } from '../services/aiService.js';
-import { generateAIImage } from '../services/imageService.js';
+import { generateAIImageDetailed } from '../services/imageService.js';
 import {
   translationService,
   isValidLanguageCode,
@@ -172,6 +173,17 @@ router.post(
       });
 
       analyticsService.trackFeature('translation', 'auto', req.user.id);
+      if (isMongoConnected() && !result.unchanged && result.translatedText) {
+        await TranslationHistory.create({
+          userId: req.user.id,
+          sourceLanguage: result.sourceLanguage || 'auto',
+          targetLanguage: result.targetLanguage || effectiveTarget,
+          sourceText: text.slice(0, 2000),
+          translatedText: result.translatedText.slice(0, 4000),
+          provider: result.provider || 'gtx',
+          isOfficialApi: Boolean(result.isOfficialApi)
+        }).catch(() => {});
+      }
       res.json({
         translatedText: result.translatedText,
         originalText: text,
@@ -179,7 +191,8 @@ router.post(
         targetLanguage: result.targetLanguage,
         cached: result.cached,
         unchanged: result.unchanged,
-        provider: result.provider
+        provider: result.provider,
+        isOfficialApi: Boolean(result.isOfficialApi)
       });
     } catch (err) {
       if (abortController.signal.aborted || err?.code === 'TRANSLATION_ABORTED') {
@@ -203,7 +216,50 @@ router.post(
   }
 );
 
-// POST /api/chat/generate-image - AI Image Generation Endpoint (authenticated + rate-limited)
+// GET /api/chat/translations — Paginated user-scoped translation history (Phase 5)
+router.get('/translations', requireAuth, async (req, res) => {
+  try {
+    if (!isMongoConnected()) return res.status(503).json({ error: 'Database temporarily unavailable.' });
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.max(1, Math.min(50, Number.parseInt(req.query.limit, 10) || 20));
+    const skip = (page - 1) * limit;
+    const filter = { userId: req.user.id };
+    const [items, total] = await Promise.all([
+      TranslationHistory.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      TranslationHistory.countDocuments(filter)
+    ]);
+    return res.json({
+      translations: items.map((t) => ({
+        id: t._id.toString(),
+        sourceLanguage: t.sourceLanguage,
+        targetLanguage: t.targetLanguage,
+        sourceText: t.sourceText,
+        translatedText: t.translatedText,
+        provider: t.provider,
+        isOfficialApi: Boolean(t.isOfficialApi),
+        createdAt: t.createdAt
+      })),
+      pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) }
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to load translation history.' });
+  }
+});
+
+// DELETE /api/chat/translations/:id — Delete owner's translation history entry (Phase 5)
+router.delete('/translations/:id', requireAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ error: 'Invalid translation ID.' });
+    const deleted = await TranslationHistory.findOneAndDelete({ _id: id, userId: req.user.id });
+    if (!deleted) return res.status(404).json({ error: 'Translation record not found.' });
+    return res.json({ ok: true, id });
+  } catch {
+    return res.status(500).json({ error: 'Failed to delete translation record.' });
+  }
+});
+
+// POST /api/chat/generate-image - AI Image Generation Endpoint (authenticated + rate-limited + persisted)
 router.post(
   '/generate-image',
   requireAuth,
@@ -215,16 +271,33 @@ router.post(
       trim: true,
       maxLength: 2000,
       requiredMessage: 'Image prompt is required.'
-    }
+    },
+    conversationId: { type: 'string', maxLength: 64 }
   }),
   async (req, res) => {
     try {
-      const { prompt } = req.body;
-      const response = await generateAIImage(prompt);
-      analyticsService.trackFeature('image_generation', 'gemini', req.user.id);
-      analyticsService.trackMessage({ userId: req.user.id, model: 'gemini', command: '/image' });
-      res.json({ response });
+      const { prompt, conversationId } = req.body;
+      const result = await generateAIImageDetailed(prompt, {
+        userId: req.user.id,
+        conversationId: conversationId && mongoose.Types.ObjectId.isValid(conversationId) ? conversationId : null
+      });
+      analyticsService.trackFeature('image_generation', result.model || result.provider, req.user.id, result.provider);
+      analyticsService.trackMessage({ userId: req.user.id, model: result.model || result.provider, command: '/image' });
+      res.json({
+        response: result.response,
+        provider: result.provider,
+        providerLabel: result.providerLabel,
+        model: result.model,
+        fallbackFrom: result.fallbackFrom,
+        imageUrl: result.imageUrl,
+        persisted: result.persisted,
+        attachmentId: result.attachmentId,
+        moderation: result.moderation
+      });
     } catch (err) {
+      if (err?.code === 'MODERATION_BLOCKED') {
+        return res.status(400).json({ error: err.message, code: err.code, moderation: err.moderation });
+      }
       console.error('Error generating image:', err.message);
       res.status(500).json({ error: 'Failed to generate image.' });
     }
@@ -282,6 +355,10 @@ router.post(
 
       res.json({
         analysis: result.analysis,
+        structured: result.structured ?? null,
+        structuredValid: Boolean(result.structuredValid),
+        languageDetection: result.languageDetection ?? null,
+        execution: result.execution ?? { enabled: false },
         isOffline: result.isOffline,
         analysisSource: result.analysisSource,
         provider: result.provider,

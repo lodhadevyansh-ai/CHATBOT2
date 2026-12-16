@@ -2,7 +2,8 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { requireAuth } from '../middleware/auth.js';
 import { aiLimiter } from '../middleware/rateLimit.js';
-import { ConversationRepo, DocumentRepo } from '../repositories/index.js';
+import { ConversationRepo, DocumentRepo, DocumentChunkRepo } from '../repositories/index.js';
+import { generateDocumentSummary } from '../services/documentSummaryService.js';
 import { DOCUMENT_UPLOAD_LIMITS } from '../services/fileParserService.js';
 import {
   ingestUploadedDocument,
@@ -322,6 +323,35 @@ export function createDocumentsRouter({
         error: message,
         code: err?.code || (status === 500 ? 'INTERNAL_ERROR' : 'DELETE_ERROR')
       });
+    }
+  });
+
+  // POST /api/documents/:id/summary — Generate or regenerate bounded summary for owner's document (Phase 5)
+  router.post('/:id/summary', requireAuth, aiLimiter, async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({ error: 'Invalid document ID.' });
+      }
+      const doc = await DocumentRepo.findByIdForUser(id, req.user.id);
+      if (!doc) {
+        return res.status(404).json({ error: 'Document not found.' });
+      }
+      const chunks = await DocumentChunkRepo.findByDocumentForUser(id, req.user.id);
+      const combinedText = (Array.isArray(chunks) ? chunks : [])
+        .map((c) => c.text || '')
+        .join('\n\n');
+      const summary = await generateDocumentSummary({
+        documentId: id,
+        userId: req.user.id,
+        filename: doc.filename,
+        extractedText: combinedText,
+        pageCount: doc.pageCount,
+        force: Boolean(req.body?.force)
+      });
+      return res.json({ documentId: id, summary });
+    } catch {
+      return res.status(500).json({ error: 'Failed to generate document summary.' });
     }
   });
 

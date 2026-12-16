@@ -370,4 +370,96 @@ router.delete(
   }
 );
 
+// GET /api/auth/voice-preferences — Retrieve authenticated user's persisted voice preferences (Phase 5)
+router.get('/voice-preferences', requireAuth, async (req, res) => {
+  if (!ensureDatabaseAvailable(res)) return;
+  try {
+    const user = await UserRepo.findById(req.user.id);
+    if (!user) return res.status(404).json({ error: 'User account not found.' });
+    const defaults = {
+      recognitionLanguage: 'en-US',
+      speechLanguage: 'en',
+      voiceId: '',
+      rate: 1,
+      pitch: 1,
+      volume: 1,
+      mode: 'push_to_talk'
+    };
+    return res.json({
+      voicePreferences: {
+        ...defaults,
+        ...(user.voicePreferences ? user.voicePreferences.toObject?.() || user.voicePreferences : {})
+      }
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to load voice preferences.' });
+  }
+});
+
+// PATCH /api/auth/voice-preferences — Persist validated voice preferences for authenticated user (Phase 5)
+router.patch('/voice-preferences', requireAuth, async (req, res) => {
+  if (!ensureDatabaseAvailable(res)) return;
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const updates = {};
+    if (body.recognitionLanguage !== undefined) {
+      if (typeof body.recognitionLanguage !== 'string' || !body.recognitionLanguage.trim() || body.recognitionLanguage.length > 20) {
+        return res.status(400).json({ error: 'Invalid recognitionLanguage.' });
+      }
+      updates['voicePreferences.recognitionLanguage'] = body.recognitionLanguage.trim();
+    }
+    if (body.speechLanguage !== undefined) {
+      if (typeof body.speechLanguage !== 'string' || !body.speechLanguage.trim() || body.speechLanguage.length > 20) {
+        return res.status(400).json({ error: 'Invalid speechLanguage.' });
+      }
+      updates['voicePreferences.speechLanguage'] = body.speechLanguage.trim();
+    }
+    if (body.voiceId !== undefined) {
+      if (typeof body.voiceId !== 'string' || body.voiceId.length > 120) {
+        return res.status(400).json({ error: 'Invalid voiceId.' });
+      }
+      updates['voicePreferences.voiceId'] = body.voiceId.trim();
+    }
+    if (body.rate !== undefined) {
+      const r = Number(body.rate);
+      if (!Number.isFinite(r) || r < 0.5 || r > 2) return res.status(400).json({ error: 'rate must be between 0.5 and 2.' });
+      updates['voicePreferences.rate'] = r;
+    }
+    if (body.pitch !== undefined) {
+      const p = Number(body.pitch);
+      if (!Number.isFinite(p) || p < 0.5 || p > 2) return res.status(400).json({ error: 'pitch must be between 0.5 and 2.' });
+      updates['voicePreferences.pitch'] = p;
+    }
+    if (body.volume !== undefined) {
+      const v = Number(body.volume);
+      if (!Number.isFinite(v) || v < 0 || v > 1) return res.status(400).json({ error: 'volume must be between 0 and 1.' });
+      updates['voicePreferences.volume'] = v;
+    }
+    if (body.mode !== undefined) {
+      if (body.mode !== 'push_to_talk' && body.mode !== 'toggle') {
+        return res.status(400).json({ error: 'mode must be "push_to_talk" or "toggle".' });
+      }
+      updates['voicePreferences.mode'] = body.mode;
+    }
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ error: 'No valid voice preference fields provided.' });
+    }
+
+    const user = await UserRepo.findById(req.user.id);
+    if (!user) return res.status(404).json({ error: 'User account not found.' });
+    for (const [k, v] of Object.entries(updates)) {
+      const field = k.replace('voicePreferences.', '');
+      user.voicePreferences = user.voicePreferences || {};
+      user.voicePreferences[field] = v;
+    }
+    await user.save();
+
+    return res.json({
+      voicePreferences: user.voicePreferences.toObject?.() || user.voicePreferences
+    });
+  } catch {
+    return res.status(500).json({ error: 'Failed to update voice preferences.' });
+  }
+});
+
 export default router;

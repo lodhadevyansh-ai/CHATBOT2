@@ -21,8 +21,134 @@ try {
  */
 export const DOCUMENT_UPLOAD_LIMITS = Object.freeze({
   maxBytes: 10 * 1024 * 1024, // 10 MB per document
-  maxExtractedChars: 500_000  // 500k characters extracted text ceiling
+  maxExtractedChars: 500_000, // 500k characters extracted text ceiling
+  maxPages: 150,
+  maxCharsPerPage: 25_000,
+  maxTables: 20,
+  maxTableRows: 50,
+  maxTableCols: 15,
+  maxSummaryInputChars: 8_000,
+  maxConcurrentIngestionsPerUser: 2
 });
+
+export function isLegacyDocOle2(buffer) {
+  return (
+    Buffer.isBuffer(buffer) &&
+    buffer.length >= 8 &&
+    buffer[0] === 0xd0 &&
+    buffer[1] === 0xcf &&
+    buffer[2] === 0x11 &&
+    buffer[3] === 0xe0 &&
+    buffer[4] === 0xa1 &&
+    buffer[5] === 0xb1 &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0xe1
+  );
+}
+
+/**
+ * Extracts structured tables from HTML (e.g. DOCX mammoth.convertToHtml) or Markdown pipe tables,
+ * bounding rows/columns and preserving headers & page provenance in a prompt-injection-safe format.
+ */
+export function extractStructuredTables({
+  html = '',
+  text = '',
+  page = 1,
+  maxTables = DOCUMENT_UPLOAD_LIMITS.maxTables,
+  maxRows = DOCUMENT_UPLOAD_LIMITS.maxTableRows,
+  maxCols = DOCUMENT_UPLOAD_LIMITS.maxTableCols
+} = {}) {
+  const tables = [];
+
+  if (typeof html === 'string' && /<table\b/i.test(html)) {
+    const tableMatches = html.match(/<table\b[^>]*>[\s\S]*?<\/table>/gi) || [];
+    for (const rawTable of tableMatches) {
+      if (tables.length >= maxTables) break;
+      const rowMatches = rawTable.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) || [];
+      const rows = [];
+      for (const rawRow of rowMatches) {
+        if (rows.length >= maxRows) break;
+        const cellMatches = rawRow.match(/<(?:th|td)\b[^>]*>[\s\S]*?<\/(?:th|td)>/gi) || [];
+        if (cellMatches.length === 0) continue;
+        const cells = cellMatches.slice(0, maxCols).map((c) =>
+          c
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .replace(/\|/g, '/')
+            .trim()
+            .slice(0, 200)
+        );
+        rows.push(cells);
+      }
+      if (rows.length >= 2) {
+        const headers = rows[0];
+        const dataRows = rows.slice(1);
+        tables.push({ page, headers, rows: dataRows });
+      }
+    }
+  }
+
+  if (tables.length === 0 && typeof text === 'string' && text.includes('|')) {
+    const lines = text.split(/\r?\n/);
+    let i = 0;
+    while (i < lines.length && tables.length < maxTables) {
+      if (lines[i].includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+        const parseRow = (line) =>
+          line
+            .trim()
+            .replace(/^\||\|$/g, '')
+            .split('|')
+            .slice(0, maxCols)
+            .map((c) => c.trim().slice(0, 200));
+        const headers = parseRow(lines[i]);
+        const dataRows = [];
+        i += 2;
+        while (i < lines.length && lines[i].includes('|') && dataRows.length < maxRows) {
+          const parsed = parseRow(lines[i]);
+          if (parsed.some(Boolean)) dataRows.push(parsed);
+          i += 1;
+        }
+        if (headers.length >= 2 && dataRows.length >= 1) {
+          tables.push({ page, headers, rows: dataRows });
+        }
+        continue;
+      }
+      i += 1;
+    }
+  }
+
+  return tables;
+}
+
+export function formatTablesForRag(tables = []) {
+  if (!Array.isArray(tables) || tables.length === 0) return '';
+  return tables
+    .map((t, idx) => {
+      const headerLine = `| ${t.headers.join(' | ')} |`;
+      const sepLine = `| ${t.headers.map(() => '---').join(' | ')} |`;
+      const bodyLines = t.rows.map((r) => `| ${t.headers.map((_, ci) => r[ci] ?? '').join(' | ')} |`);
+      return `[Table ${idx + 1} — Page ${t.page || 1}]\n${headerLine}\n${sepLine}\n${bodyLines.join('\n')}`;
+    })
+    .join('\n\n');
+}
+
+/**
+ * Optional P3 OCR status boundary (disabled unless explicitly configured; never fabricates OCR).
+ */
+export function getOcrStatus() {
+  return Object.freeze({
+    enabled: false,
+    configured: false,
+    message: 'OCR for scanned PDFs is disabled (no OCR engine configured).'
+  });
+}
+
+export function detectScannedPages(pages = []) {
+  if (!Array.isArray(pages)) return [];
+  return pages
+    .filter((p) => p && typeof p.page === 'number' && String(p.text || '').trim().length < 20)
+    .map((p) => p.page);
+}
 
 export const SUPPORTED_DOCUMENT_FORMATS = Object.freeze({
   pdf: Object.freeze({
@@ -190,6 +316,14 @@ export function validateDocumentUpload({
   }
 
   const sanitizedName = sanitizeFilename(filename);
+  const extLower = path.posix.extname(sanitizedName.toLowerCase());
+  if (extLower === '.doc' || isLegacyDocOle2(buffer)) {
+    throw createDocumentError(
+      'UNSUPPORTED_LEGACY_DOC',
+      'Legacy binary .doc (OLE2) files are not supported for direct parsing. Please save or convert the file to .docx or .pdf and re-upload.',
+      422
+    );
+  }
   const format = resolveDeclaredFormat(sanitizedName, mimeType);
   if (!format) {
     throw createDocumentError(
