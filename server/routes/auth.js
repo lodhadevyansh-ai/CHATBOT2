@@ -6,6 +6,7 @@ import { config } from '../config/index.js';
 import { isMongoConnected } from '../db/mongo.js';
 import { UserRepo, PasswordResetTokenRepo, DuplicateKeyError } from '../repositories/index.js';
 import { AccountDeletionService } from '../services/accountDeletionService.js';
+import { ALLOWED_TTS_VOICES, ALLOWED_TTS_FORMATS } from '../services/speechService.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { authLimiter, passwordResetLimiter } from '../middleware/rateLimit.js';
 import { validateBody } from '../middleware/validate.js';
@@ -383,7 +384,11 @@ router.get('/voice-preferences', requireAuth, async (req, res) => {
       rate: 1,
       pitch: 1,
       volume: 1,
-      mode: 'push_to_talk'
+      mode: 'push_to_talk',
+      serverSpeechEnabled: false,
+      provider: 'browser',
+      serverVoice: 'alloy',
+      ttsFormat: 'mp3'
     };
     return res.json({
       voicePreferences: {
@@ -440,6 +445,32 @@ router.patch('/voice-preferences', requireAuth, async (req, res) => {
         return res.status(400).json({ error: 'mode must be "push_to_talk" or "toggle".' });
       }
       updates['voicePreferences.mode'] = body.mode;
+    }
+    if (body.serverSpeechEnabled !== undefined) {
+      if (typeof body.serverSpeechEnabled !== 'boolean') {
+        return res.status(400).json({ error: 'serverSpeechEnabled must be a boolean.' });
+      }
+      updates['voicePreferences.serverSpeechEnabled'] = body.serverSpeechEnabled;
+    }
+    if (body.provider !== undefined) {
+      if (body.provider !== 'browser' && body.provider !== 'openai') {
+        return res.status(400).json({ error: 'provider must be "browser" or "openai".' });
+      }
+      updates['voicePreferences.provider'] = body.provider;
+    }
+    if (body.serverVoice !== undefined) {
+      const normalizedVoice = typeof body.serverVoice === 'string' ? body.serverVoice.trim().toLowerCase() : '';
+      if (!ALLOWED_TTS_VOICES.includes(normalizedVoice)) {
+        return res.status(400).json({ error: `serverVoice must be one of: ${ALLOWED_TTS_VOICES.join(', ')}.` });
+      }
+      updates['voicePreferences.serverVoice'] = normalizedVoice;
+    }
+    if (body.ttsFormat !== undefined) {
+      const normalizedFormat = typeof body.ttsFormat === 'string' ? body.ttsFormat.trim().toLowerCase() : '';
+      if (!ALLOWED_TTS_FORMATS.includes(normalizedFormat)) {
+        return res.status(400).json({ error: `ttsFormat must be one of: ${ALLOWED_TTS_FORMATS.join(', ')}.` });
+      }
+      updates['voicePreferences.ttsFormat'] = normalizedFormat;
     }
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ error: 'No valid voice preference fields provided.' });

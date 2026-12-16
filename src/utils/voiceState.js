@@ -108,5 +108,124 @@ export function validateVoicePreferencesInput(body = {}) {
     }
     out.mode = body.mode;
   }
+  if (body.serverSpeechEnabled !== undefined) {
+    if (typeof body.serverSpeechEnabled !== 'boolean') {
+      return { ok: false, error: 'serverSpeechEnabled must be a boolean.' };
+    }
+    out.serverSpeechEnabled = body.serverSpeechEnabled;
+  }
+  if (body.provider !== undefined) {
+    if (body.provider !== 'browser' && body.provider !== 'openai') {
+      return { ok: false, error: 'provider must be "browser" or "openai".' };
+    }
+    out.provider = body.provider;
+  }
+  if (body.serverVoice !== undefined) {
+    if (typeof body.serverVoice !== 'string' || body.serverVoice.trim().length > 32) {
+      return { ok: false, error: 'Invalid serverVoice.' };
+    }
+    out.serverVoice = body.serverVoice.trim().toLowerCase();
+  }
+  if (body.ttsFormat !== undefined) {
+    const allowedFormats = ['mp3', 'opus', 'aac', 'flac', 'wav'];
+    const fmt = typeof body.ttsFormat === 'string' ? body.ttsFormat.trim().toLowerCase() : '';
+    if (!allowedFormats.includes(fmt)) {
+      return { ok: false, error: `ttsFormat must be one of: ${allowedFormats.join(', ')}.` };
+    }
+    out.ttsFormat = fmt;
+  }
   return { ok: true, preferences: out };
+}
+
+export function resolveSpeechMode({ preferredProvider = 'browser', serverStatus = null } = {}) {
+  if (preferredProvider === 'openai' && serverStatus?.available) {
+    return {
+      activeProvider: 'openai',
+      fallbackActive: false,
+      reason: null
+    };
+  }
+  if (preferredProvider === 'openai' && !serverStatus?.available) {
+    return {
+      activeProvider: 'browser',
+      fallbackActive: true,
+      reason: serverStatus?.reason || 'Server-side speech is unavailable; using browser voice fallback.'
+    };
+  }
+  return {
+    activeProvider: 'browser',
+    fallbackActive: false,
+    reason: null
+  };
+}
+
+export async function fetchVoiceStatus({ token, fetchImpl = fetch } = {}) {
+  if (!token) return null;
+  const res = await fetchImpl('/api/voice/status', {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to fetch voice status (${res.status})`);
+  }
+  return data.voice || null;
+}
+
+export async function transcribeAudioRequest({
+  token,
+  audioBlob,
+  filename = 'recording.webm',
+  language = '',
+  signal,
+  fetchImpl = fetch
+} = {}) {
+  if (!token) throw new Error('Sign in to use server-side speech transcription.');
+  if (!audioBlob) throw new Error('Audio recording or file is required.');
+  const form = new FormData();
+  form.append('audio', audioBlob, filename);
+  if (language) form.append('language', language);
+
+  const res = await fetchImpl('/api/voice/transcribe', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+    signal
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Transcription failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function synthesizeSpeechRequest({
+  token,
+  text,
+  voice = 'alloy',
+  format = 'mp3',
+  speed = 1,
+  signal,
+  fetchImpl = fetch
+} = {}) {
+  if (!token) throw new Error('Sign in to use server-side text-to-speech.');
+  const res = await fetchImpl('/api/voice/synthesize', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ text, voice, format, speed }),
+    signal
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Speech synthesis failed (${res.status})`);
+  }
+  const blob = await res.blob();
+  return {
+    blob,
+    provider: res.headers.get('X-Speech-Provider') || 'openai',
+    model: res.headers.get('X-Speech-Model') || 'tts-1',
+    voice: res.headers.get('X-Speech-Voice') || voice
+  };
 }

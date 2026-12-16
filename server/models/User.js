@@ -43,7 +43,11 @@ const userSchema = new mongoose.Schema(
       rate: { type: Number, default: 1, min: 0.5, max: 2 },
       pitch: { type: Number, default: 1, min: 0.5, max: 2 },
       volume: { type: Number, default: 1, min: 0, max: 1 },
-      mode: { type: String, enum: ['push_to_talk', 'toggle'], default: 'push_to_talk' }
+      mode: { type: String, enum: ['push_to_talk', 'toggle'], default: 'push_to_talk' },
+      serverSpeechEnabled: { type: Boolean, default: false },
+      provider: { type: String, enum: ['browser', 'openai'], default: 'browser' },
+      serverVoice: { type: String, default: 'alloy', maxlength: 32 },
+      ttsFormat: { type: String, enum: ['mp3', 'opus', 'aac', 'flac', 'wav'], default: 'mp3' }
     },
     legacyId: {
       type: String,

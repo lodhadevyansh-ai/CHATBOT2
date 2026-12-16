@@ -70,6 +70,21 @@ const documentSchema = new mongoose.Schema(
       generatedAt: { type: Date, default: null },
       error: { type: String, default: null, maxlength: 300 }
     },
+    ocr: {
+      attempted: { type: Boolean, default: false },
+      completed: { type: Boolean, default: false },
+      required: { type: Boolean, default: false },
+      status: {
+        type: String,
+        enum: ['not_needed', 'completed', 'failed', 'unavailable'],
+        default: 'not_needed'
+      },
+      pageCount: { type: Number, default: 0, min: 0 },
+      engine: { type: String, default: null, maxlength: 64 },
+      engineVersion: { type: String, default: null, maxlength: 100 },
+      processedAt: { type: Date, default: null },
+      error: { type: String, default: null, maxlength: 300 }
+    },
     embeddingProvider: {
       type: String,
       default: null
