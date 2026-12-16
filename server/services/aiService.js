@@ -15,6 +15,13 @@ import { runDeepResearch } from '../agents/deepResearch/index.js';
 import { buildContext } from '../ai/contextBuilder.js';
 import { fetchWebSearchResults as searchServiceFetchWebResults } from '../ai/searchService.js';
 import { getOfflineCodeAnalysis } from './offlineCodeAnalysis.js';
+import {
+  detectCodeLanguage,
+  buildStructuredCodePrompt,
+  validateStructuredCodeResponse,
+  formatStructuredCodeAsMarkdown,
+  getCodeExecutionStatus
+} from './codeAnalysis.js';
 import { retrieveChatDocumentContext } from '../rag/chatRetrievalService.js';
 import { buildCitationRegistry, validateCitations } from '../rag/citations.js';
 import { config } from '../config/index.js';
@@ -830,34 +837,24 @@ export async function processCodeAssistantTaskDetailed(
   code,
   language = 'auto',
   mode = 'full',
-  modelProvider = 'auto'
+  modelProvider = 'auto',
+  options = {}
 ) {
-  const langTag = language !== 'auto' ? language : 'the detected programming language';
-  let systemPrompt = '';
-
-  if (mode === 'explain') {
-    systemPrompt = `Explain this ${langTag} code clearly. Provide a high-level summary, line-by-line breakdown, data flow description, and key inputs/outputs. Use markdown formatting.`;
-  } else if (mode === 'bugs') {
-    systemPrompt = `Analyze this ${langTag} code for logical bugs, runtime vulnerabilities, off-by-one errors, boundary failures, null/undefined dereferences, or performance bottlenecks. Detail each issue found and provide corrected code.`;
-  } else if (mode === 'optimize') {
-    systemPrompt = `Optimize and refactor this ${langTag} code for performance, readability, lower time/space complexity, and modern clean-code standards. Provide the complete optimized code block and explain improvements.`;
-  } else if (mode === 'complexity') {
-    systemPrompt = `Perform a formal Big-O Complexity Analysis for this ${langTag} code. State exact Time Complexity (Worst, Average, Best cases) and Space Complexity (Auxiliary vs Total space) using LaTeX math notation ($O(N)$, $O(N^2)$, $O(\\log N)$, etc.) with detailed mathematical justification.`;
-  } else {
-    systemPrompt = `Perform a complete 4-step Code Assistant analysis on this ${langTag} code:
-1. **Explain Code**: Line-by-line breakdown and logic flow.
-2. **Find Bugs**: Identify syntax/logic bugs, edge case failures, and recommended fixes.
-3. **Optimize Code**: Clean, refactored, and optimized version of the code.
-4. **Complexity Analysis**: Big-O Time and Space Complexity bounds with mathematical reasoning.
-
-Format clearly with distinct markdown section headers.`;
-  }
-
-  const prompt = `${systemPrompt}\n\n\`\`\`${language}\n${code}\n\`\`\``;
+  const languageDetection = detectCodeLanguage({
+    code,
+    explicitLanguage: language || 'auto',
+    filename: options?.filename || ''
+  });
+  const effectiveLang =
+    languageDetection.language !== 'unknown' ? languageDetection.language : 'auto';
+  const systemPrompt = buildStructuredCodePrompt(mode, effectiveLang);
+  const prompt = `\`\`\`${effectiveLang === 'auto' ? '' : effectiveLang}\n${code}\n\`\`\``;
+  const execution = getCodeExecutionStatus();
 
   try {
     const routed = await routeWithContext({
       requestedModel: modelProvider || 'auto',
+      profileInstructions: systemPrompt,
       prompt,
       history: [],
       documents: [],
@@ -865,10 +862,35 @@ Format clearly with distinct markdown section headers.`;
       memories: []
     });
     if (routed?.text) {
+      const validated = validateStructuredCodeResponse(routed.text, {
+        mode,
+        detectedLanguage: languageDetection.language
+      });
+      if (validated.valid) {
+        return {
+          analysis: formatStructuredCodeAsMarkdown(validated.data),
+          structured: validated.data,
+          structuredValid: true,
+          languageDetection,
+          execution,
+          isOffline: false,
+          analysisSource: 'ai',
+          provider: routed.provider || null,
+          model: routed.model || null,
+          usage: routed.usage || null,
+          fallbackFrom: routed.fallbackFrom ?? null
+        };
+      }
+      // Transparent unstructured fallback when provider didn't return valid schema JSON
       return {
-        analysis: routed.text,
+        analysis: `> ⚠️ **Unstructured AI Output**: Provider response did not match the strict "${mode}" JSON schema.\n\n${routed.text}`,
+        structured: null,
+        structuredValid: false,
+        structuredError: validated.error,
+        languageDetection,
+        execution,
         isOffline: false,
-        analysisSource: 'ai',
+        analysisSource: 'ai-unstructured',
         provider: routed.provider || null,
         model: routed.model || null,
         usage: routed.usage || null,
@@ -880,7 +902,11 @@ Format clearly with distinct markdown section headers.`;
   }
 
   return {
-    analysis: getOfflineCodeAnalysis(code, language, mode),
+    analysis: getOfflineCodeAnalysis(code, effectiveLang, mode),
+    structured: null,
+    structuredValid: false,
+    languageDetection,
+    execution,
     isOffline: true,
     analysisSource: 'offline-heuristic',
     provider: null,

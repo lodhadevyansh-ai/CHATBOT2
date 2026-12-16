@@ -53,6 +53,23 @@ const documentSchema = new mongoose.Schema(
       default: 0,
       min: 0
     },
+    tablesCount: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    summary: {
+      text: { type: String, default: null, maxlength: 2500 },
+      status: {
+        type: String,
+        enum: ['pending', 'processing', 'completed', 'failed', 'unavailable'],
+        default: 'pending'
+      },
+      provider: { type: String, default: null },
+      model: { type: String, default: null },
+      generatedAt: { type: Date, default: null },
+      error: { type: String, default: null, maxlength: 300 }
+    },
     embeddingProvider: {
       type: String,
       default: null
@@ -78,6 +95,7 @@ const documentSchema = new mongoose.Schema(
 
 documentSchema.index({ userId: 1, createdAt: -1, _id: -1 });
 documentSchema.index({ attachmentId: 1 }, { unique: true });
+documentSchema.index({ filename: 'text' });
 
 const Document = mongoose.models.Document || mongoose.model('Document', documentSchema);
 

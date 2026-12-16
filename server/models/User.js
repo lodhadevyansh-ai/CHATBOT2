@@ -36,6 +36,15 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    voicePreferences: {
+      recognitionLanguage: { type: String, default: 'en-US', maxlength: 20 },
+      speechLanguage: { type: String, default: 'en', maxlength: 20 },
+      voiceId: { type: String, default: '', maxlength: 120 },
+      rate: { type: Number, default: 1, min: 0.5, max: 2 },
+      pitch: { type: Number, default: 1, min: 0.5, max: 2 },
+      volume: { type: Number, default: 1, min: 0, max: 1 },
+      mode: { type: String, enum: ['push_to_talk', 'toggle'], default: 'push_to_talk' }
+    },
     legacyId: {
       type: String,
       default: undefined

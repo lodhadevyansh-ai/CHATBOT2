@@ -302,15 +302,15 @@ Raise the quality of existing capabilities without adding duplicate features.
 
 | Area | Task | Fixes | Priority | Depends on |
 |---|---|---|---|---|
-| Coding assistant | Use structured JSON outputs per mode; syntax-aware language detection; remove or clearly label heuristic offline analyser; optional sandboxed execution **only** via an isolated runner ([ ] *(Optional)* P3, Docker/WASM) | audit §15 | P2 | Phase 2 |
-| Document intelligence | Large-file limits, OCR for scanned PDFs ([ ] *(Optional)* optional), table extraction, `.doc` handling, per-document summary on ingest, reuse Phase 3 ingestion | F-07/08, SEC-18 | P2 | Phase 3 |
-| Web search | Replace regex scraping with an official search API (key-based) or keep scraping behind an interface with caching; date/credibility metadata; citations in answers | audit §16 | P2 | Phase 4.1 |
-| Image capabilities | Persist generated images (`Attachment`) + gallery/history; moderation hook; show provider; **image understanding** capability-aware routing (done in Phase 2) | audit §17 | P2 | Phase 1D, 2.4 |
-| Voice | Language/voice persistence per account; push-to-talk and clear recording states; fix `continuous`/interim UX; optional server STT/TTS ([ ] *(Optional)* P3) | audit §17 | P3 | Phase 6 |
-| Translation | Official API; translation history per message; cache; reduce duplication of language lists (single source from `/api/languages`) | AI-05, MT-02 | P2 | Phase 2.12 |
-| Analytics | Event-based `AnalyticsEvent` queries/aggregations; fix guest/double counts; actual provider stats; token usage and cost estimates; admin-only; CSV/JSON export via authenticated fetch; date-range with timezone | F-05/06, SEC-04 | P1 | Phase 1B, 1E, 2.6 |
-| Prompt library | Server-side per-user custom prompts (migrate localStorage once), categories/tags, pagination, import/export | FE-07, MT-01 | P2 | Phase 1E |
-| Search | Mongo text indexes, pagination, filters (date/type), file-content search over extracted text | PF-02, F-08 | P2 | Phase 1E, 3.5 |
+| Coding assistant | ✅ Structured JSON outputs per mode + syntax-aware language detection (`server/services/codeAnalysis.js`); offline heuristic clearly labelled (`offlineCodeAnalysis.js`); optional sandboxed execution **only** via an isolated runner ([ ] *(Optional)* P3, deferred — disabled boundary exposed) | audit §15 | P2 | Phase 2 |
+| Document intelligence | ✅ Large-file/page/table limits, HTML/Markdown table extraction, safe `.doc` OLE2 rejection (422), per-document bounded AI summary (`documentSummaryService.js`, `POST /api/documents/:id/summary`), reuses Phase 3 ingestion; OCR for scanned PDFs ([ ] *(Optional)* P3, deferred — disabled boundary exposed) | F-07/08, SEC-18 | P2 | Phase 3 |
+| Web search | ✅ Official key-based search API abstraction (`server/ai/searchProvider.js` — Brave/Tavily) with bounded TTL cache, canonical URL dedupe, `isOfficialApi` metadata, and transparent legacy fallback; citations integrated in Phase 4.6 | audit §16 | P2 | Phase 4.1 |
+| Image capabilities | ✅ Generated image persistence (`Attachment` + GridFS + signature validation) & owner-scoped gallery API (`/api/images`), honest moderation hook (`runImageModerationHook`), accurate provider transparency, capability-aware image understanding | audit §17 | P2 | Phase 1D, 2.4 |
+| Voice | ✅ Per-account voice preferences (`User.voicePreferences`, `GET/PATCH /api/auth/voice-preferences`), push-to-talk & duplicate-final-transcript fix (`src/utils/voiceState.js`); optional server STT/TTS ([ ] *(Optional)* P3, deferred) | audit §17 | P3 | Phase 6 |
+| Translation | ✅ Single-source language catalogue (`GET /api/languages`), user-scoped persistent `TranslationHistory` (`GET/DELETE /api/chat/translations`), bounded provider-isolated cache, official API env configuration (`DEEPL_API_KEY` / `GOOGLE_TRANSLATE_API_KEY`) | AI-05, MT-02 | P2 | Phase 2.12 |
+| Analytics | ✅ Event-based MongoDB `AnalyticsEvent` aggregations (`server/services/analyticsAggregation.js`), `generationId` dedupe & guest/auth separation, accurate provider/model/token/estimated-cost stats, admin-only (`requireAdmin`), authenticated formula-safe CSV/JSON export, IANA timezone date ranges (`docs/PHASE_5_IMPLEMENTATION_REPORT.md`) | F-05/06, SEC-04 | P1 | Phase 1B, 1E, 2.6 |
+| Prompt library | ✅ Server-side per-user `Prompt` model & CRUD/filter/pagination/import/export API (`/api/prompts`), safe idempotent one-time `localStorage` migration (`src/utils/promptMigration.js`) | FE-07, MT-01 | P2 | Phase 1E |
+| Search | ✅ Indexed, paginated, type/date-filtered global search API (`GET /api/search`) over conversations, messages, documents, and extracted `DocumentChunk` text with strict `userId` isolation & zero attachment bytes (`tests/phase5Features.test.js`, `npm test`: 317 passed / 0 failed) | PF-02, F-08 | P2 | Phase 1E, 3.5 |
 
 ### Priority
 Analytics P1; others P2/P3.
