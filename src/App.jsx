@@ -143,6 +143,7 @@ function AppContent() {
             modelsCatalog={prefs.modelsCatalog}
             modelsLoading={prefs.modelsLoading}
             modelsError={prefs.modelsError}
+            modelSelectionNotice={prefs.modelSelectionNotice}
             onRetryModels={() => prefs.loadModelsCatalog()}
             themeChoice={prefs.themeChoice}
             onSelectTheme={prefs.setThemeChoice}

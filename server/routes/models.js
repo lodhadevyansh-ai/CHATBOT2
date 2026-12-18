@@ -21,7 +21,8 @@ const PROVIDER_DISPLAY_FALLBACKS = Object.freeze({
  */
 export function buildModelsCatalog({
   modelConfig = config.ai.modelConfig,
-  registry = providerRegistry
+  registry = providerRegistry,
+  circuitSnapshot = null
 } = {}) {
   const providers = [];
   const entries = Object.entries(modelConfig || {});
@@ -31,10 +32,24 @@ export function buildModelsCatalog({
     const registeredProvider = registry?.get?.(providerId);
     if (!registeredProvider) continue;
 
-    const available =
+    const configured =
       typeof registeredProvider.isConfigured === 'function'
         ? Boolean(registeredProvider.isConfigured())
         : true;
+
+    const circuitState = circuitSnapshot?.[providerId]?.state || 'closed';
+    const isCircuitOpen = circuitState === 'open';
+    const available = configured && !isCircuitOpen;
+    const status = !configured
+      ? 'provider_not_configured'
+      : isCircuitOpen
+        ? 'temporarily_unavailable'
+        : 'available';
+    const availabilityReason = !configured
+      ? 'API key not configured'
+      : isCircuitOpen
+        ? 'Provider temporarily unavailable due to recent errors'
+        : null;
 
     const fallbackDisplay = PROVIDER_DISPLAY_FALLBACKS[providerId] || {
       label: providerId,
@@ -47,6 +62,7 @@ export function buildModelsCatalog({
       vision: Boolean(caps.vision),
       search: Boolean(caps.search || caps.searchGrounding),
       longContext: Boolean(caps.longContext),
+      tools: Boolean(caps.tools),
       streaming: Boolean(caps.streaming)
     };
 
@@ -55,25 +71,40 @@ export function buildModelsCatalog({
     const defaultModel = typeof cfg.defaultModel === 'string' ? cfg.defaultModel : rawModels[0] || null;
     const maxContextTokens = typeof cfg.maxContextTokens === 'number' ? cfg.maxContextTokens : null;
 
-    const models = rawModels
-      .filter((id) => typeof id === 'string' && id.trim().length > 0)
-      .map((modelId) => ({
+    const seenModelIds = new Set();
+    const models = [];
+    for (const rawId of rawModels) {
+      if (typeof rawId !== 'string') continue;
+      const modelId = rawId.trim();
+      if (!modelId) continue;
+      const normKey = modelId.toLowerCase();
+      if (seenModelIds.has(normKey)) continue;
+      seenModelIds.add(normKey);
+
+      models.push({
         id: modelId,
         label: modelLabels[modelId] || modelId,
+        provider: providerId,
         providerId,
+        description: cfg.subtitle || fallbackDisplay.subtitle || '',
         isDefault: modelId === defaultModel,
+        available,
+        status,
+        availabilityReason,
         maxContextTokens,
         capabilities: { ...verifiedCapabilities }
-      }));
+      });
+    }
 
     providers.push({
       id: providerId,
       label: cfg.label || fallbackDisplay.label,
       subtitle: cfg.subtitle || fallbackDisplay.subtitle,
       available,
-      configured: available,
-      status: available ? 'available' : 'provider_not_configured',
-      statusMessage: available ? null : 'API key not configured',
+      configured,
+      status,
+      statusMessage: availabilityReason,
+      availabilityReason,
       defaultModel,
       maxContextTokens,
       capabilities: verifiedCapabilities,
@@ -106,7 +137,8 @@ export function createModelsRouter({
       String(process.env.MODEL_DISCOVERY_MODE || '').toLowerCase() === 'static';
 
     if (useStatic) {
-      return res.json(buildModelsCatalog());
+      const circuitSnapshot = routerInstance?.circuitBreaker?.getSnapshot?.() || null;
+      return res.json(buildModelsCatalog({ circuitSnapshot }));
     }
 
     try {

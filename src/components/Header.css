@@ -915,3 +915,47 @@
   opacity: 0.48;
   cursor: not-allowed;
 }
+
+.model-picker-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 4px;
+}
+
+.model-picker-toolbar-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.model-picker-refresh-btn {
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.model-picker-refresh-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-chip-hover);
+}
+
+.model-picker-notice {
+  margin: 4px 8px 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  background: var(--accent-subtle);
+  border: 1px solid var(--border-subtle);
+}

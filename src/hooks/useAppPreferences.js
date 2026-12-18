@@ -4,13 +4,19 @@ import {
   normalizeAgentProfileId,
   fetchAgentProfiles
 } from '../utils/agentProfiles';
-import { fetchModelsCatalog, pickValidSelection } from '../utils/modelsApi';
+import {
+  fetchModelsCatalog,
+  readStoredModelSelection,
+  saveModelSelection,
+  reconcileStoredSelection
+} from '../utils/modelsApi';
 
 export function useAppPreferences({ token } = {}) {
-  const [selectedModel, setSelectedModel] = useState('auto');
+  const [selectedModel, setSelectedModelState] = useState(() => readStoredModelSelection());
   const [modelsCatalog, setModelsCatalog] = useState(null);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState(null);
+  const [modelSelectionNotice, setModelSelectionNotice] = useState(null);
 
   const [themeChoice, setThemeChoice] = useState(() => localStorage.getItem('chatbot_theme') || 'system');
   const [selectedLanguage, setSelectedLanguage] = useState(() => localStorage.getItem('chatbot_language') || 'en');
@@ -24,13 +30,28 @@ export function useAppPreferences({ token } = {}) {
   );
   const [deepResearch, setDeepResearch] = useState(false);
 
+  const setSelectedModel = useCallback((nextModel) => {
+    const clean = typeof nextModel === 'string' && nextModel.trim() ? nextModel.trim() : 'auto';
+    setSelectedModelState(clean);
+    setModelSelectionNotice(null);
+    saveModelSelection(clean);
+  }, []);
+
   const loadModelsCatalog = useCallback(async (signal = null) => {
     setModelsLoading(true);
     setModelsError(null);
     try {
       const catalog = await fetchModelsCatalog({ signal });
       setModelsCatalog(catalog);
-      setSelectedModel((prev) => pickValidSelection(catalog, prev) || prev);
+      setSelectedModelState((prev) => {
+        const { selection, fallbackNotice } = reconcileStoredSelection(catalog, prev);
+        setModelSelectionNotice(fallbackNotice);
+        if (selection) {
+          saveModelSelection(selection);
+          return selection;
+        }
+        return prev;
+      });
     } catch (err) {
       if (err?.name !== 'AbortError' && !err?.isAborted) {
         setModelsError(err?.message || 'Unable to load models.');
@@ -103,6 +124,7 @@ export function useAppPreferences({ token } = {}) {
     modelsCatalog,
     modelsLoading,
     modelsError,
+    modelSelectionNotice,
     loadModelsCatalog,
     themeChoice,
     setThemeChoice,
