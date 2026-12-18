@@ -2,7 +2,10 @@ import { useState, useRef, useEffect } from 'react';
 import { SUPPORTED_LANGUAGES } from './MultiLanguageModal';
 import {
   getAvailableProviders,
-  resolveSelectedModelMeta
+  resolveSelectedModelMeta,
+  isModelAvailable,
+  formatModelCapabilities,
+  getModelAvailabilityReason
 } from '../utils/modelsApi';
 import './Header.css';
 import {
@@ -55,6 +58,7 @@ export function Header({
   modelsCatalog = null,
   modelsLoading = false,
   modelsError = null,
+  modelSelectionNotice = null,
   onRetryModels,
   themeChoice,
   onSelectTheme,
@@ -187,12 +191,42 @@ export function Header({
 
               {!modelsLoading && !modelsError && availableProviders.length === 0 && (
                 <div className="model-picker-status">
-                  No AI models are currently available. Check server provider configuration.
+                  <span>No AI models are currently available. Check server provider configuration.</span>
+                  {onRetryModels && (
+                    <button
+                      type="button"
+                      className="model-picker-retry-btn"
+                      onClick={onRetryModels}
+                    >
+                      Retry
+                    </button>
+                  )}
                 </div>
               )}
 
               {!modelsLoading && !modelsError && availableProviders.length > 0 && (
                 <>
+                  <div className="model-picker-toolbar">
+                    <span className="model-picker-toolbar-title">Select Model</span>
+                    {onRetryModels && (
+                      <button
+                        type="button"
+                        className="model-picker-refresh-btn"
+                        onClick={onRetryModels}
+                        title="Refresh available models from server"
+                        aria-label="Refresh model catalogue"
+                      >
+                        ↻ Refresh
+                      </button>
+                    )}
+                  </div>
+
+                  {modelSelectionNotice && (
+                    <div className="model-picker-notice" role="status">
+                      ℹ️ {modelSelectionNotice}
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     className={`custom-dropdown-item ${(selectedModel || 'auto') === 'auto' ? 'active' : ''}`}
@@ -224,7 +258,7 @@ export function Header({
                           type="button"
                           className={`provider-filter-pill ${selectedProviderFilter === prov.id ? 'active' : ''} ${!prov.available ? 'unavailable' : ''}`}
                           onClick={() => setSelectedProviderFilter(prov.id)}
-                          title={prov.available ? prov.label : `${prov.label} (Unavailable)`}
+                          title={prov.available ? prov.label : `${prov.label} (${getModelAvailabilityReason(prov) || 'Unavailable'})`}
                         >
                           {prov.label.replace('Google ', '')}
                         </button>
@@ -247,26 +281,22 @@ export function Header({
                           <span>{prov.label}</span>
                           {!prov.available && <span className="model-unavailable-tag">{unavailableTag}</span>}
                         </div>
-                        {providerModels.length === 0 ? (
+                        {!prov.available || providerModels.length === 0 ? (
                           <div className="model-menu-state" style={{ padding: '6px 12px', fontSize: 12, opacity: 0.75 }}>
-                            {prov.statusMessage || (prov.configured === false ? 'No API key configured for this provider.' : 'No validated models available.')}
+                            {getModelAvailabilityReason(prov) || (prov.configured === false ? 'No API key configured for this provider.' : 'No validated models available.')}
                           </div>
                         ) : (
                           providerModels.map((mod) => {
-                            const isModelSelectable = Boolean(prov.available) && mod.status !== 'unavailable' && mod.status !== 'validation_failed';
+                            const isModelSelectable = isModelAvailable(prov, mod);
                             const isSelected = selectedModel === mod.id || (selectedModel === prov.id && mod.isDefault);
-                            const capTags = [
-                              mod.capabilities?.vision ? 'Vision' : null,
-                              mod.capabilities?.search ? 'Search' : null,
-                              mod.capabilities?.streaming ? 'Stream' : null,
-                              mod.capabilities?.tools ? 'Tools' : null
-                            ].filter(Boolean);
+                            const { tags: capTags, tooltip } = formatModelCapabilities(mod);
+                            const unavailReason = !isModelSelectable ? getModelAvailabilityReason(prov, mod) : null;
                             return (
                               <button
                                 key={mod.id}
                                 type="button"
                                 disabled={!isModelSelectable}
-                                title={mod.id}
+                                title={unavailReason ? `${tooltip} — ${unavailReason}` : tooltip}
                                 className={`custom-dropdown-item ${isSelected ? 'active' : ''} ${!isModelSelectable ? 'disabled' : ''}`}
                                 onClick={() => {
                                   if (!isModelSelectable) return;
@@ -278,7 +308,11 @@ export function Header({
                                 <div className="dropdown-item-meta">
                                   <span className="dropdown-item-title">{mod.label}</span>
                                   <span className="dropdown-item-sub">
-                                    {capTags.length > 0 ? capTags.join(' · ') : prov.subtitle}
+                                    {unavailReason
+                                      ? unavailReason
+                                      : capTags.length > 0
+                                        ? capTags.join(' · ')
+                                        : prov.subtitle}
                                   </span>
                                 </div>
                                 {isSelected && <span className="dropdown-check">✓</span>}

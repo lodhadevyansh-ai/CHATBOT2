@@ -144,6 +144,7 @@ describe('Phase 2.11 — Dynamic Model Picker & GET /api/models', () => {
         vision: true,
         search: true,
         longContext: true,
+        tools: true,
         streaming: true
       });
       assert.deepEqual(groq.models[0].capabilities, {
@@ -151,6 +152,7 @@ describe('Phase 2.11 — Dynamic Model Picker & GET /api/models', () => {
         vision: false,
         search: false,
         longContext: false,
+        tools: true,
         streaming: true
       });
       assert.deepEqual(openrouter.models[0].capabilities, {
@@ -158,6 +160,7 @@ describe('Phase 2.11 — Dynamic Model Picker & GET /api/models', () => {
         vision: false,
         search: false,
         longContext: false,
+        tools: false,
         streaming: false
       });
     });
