@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import RobotProfileImage from '../../assets/robot.png';
 import UserProfileImage from '../../assets/user.png';
 import { SUPPORTED_LANGUAGES } from '../MultiLanguageModal';
@@ -8,6 +8,8 @@ import { ResearchProgress } from '../ResearchProgress';
 import { ToolConfirmationCard } from '../ToolConfirmationCard';
 import { getAgentProfileBadge } from '../../utils/agentProfiles';
 import { FormattedMessage } from './FormattedMessage';
+import { MessageMetadata } from './MessageMetadata';
+import { MessageActions } from './MessageActions';
 
 export function FileBadge({ attachment }) {
   const getIcon = () => {
@@ -58,9 +60,16 @@ export function ChatMessage({
   executionStatus = null,
   terminationReason = null,
   agentProfile = null,
+  provider = null,
+  model = null,
+  usage = null,
+  fallbackFrom = null,
+  latencyMs = null,
+  costEstimate = null,
   msgId,
   isStreaming = false,
   stopped = false,
+  isLoading = false,
   onSpeak,
   onStopSpeech,
   isSpeaking,
@@ -71,15 +80,71 @@ export function ChatMessage({
   isTranslating,
   selectedLanguage,
   onRegenerate,
-  canRegenerate = false
+  canRegenerate = false,
+  onEditAndResend = null,
+  hasSubsequentMessages = false
 }) {
   const [translateTarget, setTranslateTarget] = useState(selectedLanguage || 'en');
+  const [isEditing, setIsEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState(message || '');
+  const [editError, setEditError] = useState('');
+  const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);
 
   useEffect(() => {
     setTranslateTarget(selectedLanguage || 'en');
   }, [selectedLanguage]);
 
-  const targetLangObj = SUPPORTED_LANGUAGES.find((l) => l.code === translateTarget) || SUPPORTED_LANGUAGES[0];
+  const handleStartEdit = useCallback(() => {
+    if (isLoading) return;
+    setEditDraft(typeof message === 'string' ? message : '');
+    setEditError('');
+    setIsEditing(true);
+  }, [isLoading, message]);
+
+  const handleCancelEdit = useCallback(() => {
+    setIsEditing(false);
+    setEditDraft(typeof message === 'string' ? message : '');
+    setEditError('');
+  }, [message]);
+
+  const handleSaveEdit = useCallback(async () => {
+    if (!onEditAndResend || isSubmittingEdit) return;
+    const trimmed = editDraft.trim();
+    const hasAtts = Array.isArray(attachments) && attachments.length > 0;
+    if (!trimmed && !hasAtts) {
+      setEditError('Message cannot be empty.');
+      return;
+    }
+
+    setIsSubmittingEdit(true);
+    setEditError('');
+    try {
+      const res = await onEditAndResend(msgId, trimmed);
+      if (res && res.ok === false) {
+        setEditError(res.error || 'Failed to resend edited message.');
+      } else {
+        setIsEditing(false);
+      }
+    } catch (err) {
+      setEditError(err?.message || 'Failed to resend edited message.');
+    } finally {
+      setIsSubmittingEdit(false);
+    }
+  }, [onEditAndResend, isSubmittingEdit, editDraft, attachments, msgId]);
+
+  const handleEditKeyDown = useCallback(
+    (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleCancelEdit();
+      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        handleSaveEdit();
+      }
+    },
+    [handleCancelEdit, handleSaveEdit]
+  );
+
   const profileBadge = sender === 'robot' ? getAgentProfileBadge(agentProfile) : null;
 
   return (
@@ -119,7 +184,47 @@ export function ChatMessage({
               terminationReason={terminationReason}
             />
           )}
-        <FormattedMessage text={message} onOpenLightbox={onOpenLightbox} />
+
+        {sender === 'user' && isEditing ? (
+          <div className="user-edit-box">
+            <textarea
+              className="user-edit-textarea"
+              value={editDraft}
+              onChange={(e) => setEditDraft(e.target.value)}
+              onKeyDown={handleEditKeyDown}
+              aria-label="Edit message content"
+              disabled={isSubmittingEdit}
+              autoFocus
+            />
+            {hasSubsequentMessages && (
+              <div className="user-edit-hint">
+                Saving will regenerate the response and replace later messages in this thread.
+              </div>
+            )}
+            {editError && <div className="user-edit-error" role="alert">⚠️ {editError}</div>}
+            <div className="user-edit-actions">
+              <button
+                type="button"
+                className="btn-edit-cancel"
+                onClick={handleCancelEdit}
+                disabled={isSubmittingEdit}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-edit-save"
+                onClick={handleSaveEdit}
+                disabled={isSubmittingEdit || isLoading}
+              >
+                {isSubmittingEdit ? 'Sending...' : 'Save & Resend'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <FormattedMessage text={message} onOpenLightbox={onOpenLightbox} />
+        )}
+
         {sender === 'robot' && !isStreaming && Array.isArray(citations) && citations.length > 0 && (
           <CitationList citations={citations} />
         )}
@@ -131,6 +236,16 @@ export function ChatMessage({
         )}
         {sender === 'robot' && !stopped && executionStatus === 'timed_out' && (
           <div className="stopped-generation-notice">⏱️ Execution timed out</div>
+        )}
+        {sender === 'robot' && !isStreaming && message !== '__loading__' && (
+          <MessageMetadata
+            provider={provider}
+            model={model}
+            usage={usage}
+            fallbackFrom={fallbackFrom}
+            latencyMs={latencyMs}
+            costEstimate={costEstimate}
+          />
         )}
         {sender === 'robot' && translationEntry && (
           <div className="translated-message-panel">
@@ -159,67 +274,31 @@ export function ChatMessage({
           </div>
         )}
         {sender === 'robot' && message !== '__loading__' && !isStreaming && (
-          <div className="message-voice-toolbar">
-            {isSpeaking ? (
-              <button
-                type="button"
-                className="btn-read-aloud speaking"
-                onClick={onStopSpeech}
-                title="Stop speaking response"
-              >
-                <span className="sound-wave-icon">
-                  <span className="bar bar1"></span>
-                  <span className="bar bar2"></span>
-                  <span className="bar bar3"></span>
-                </span>
-                <span>⏹️ Stop</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn-read-aloud"
-                onClick={() => onSpeak(message, msgId)}
-                title="Read response aloud"
-              >
-                🔊 Read Aloud
-              </button>
-            )}
-
-            <select
-              className="message-translate-select"
-              value={translateTarget}
-              onChange={(e) => setTranslateTarget(e.target.value)}
-              aria-label="Target translation language"
-              disabled={isTranslating}
-            >
-              {SUPPORTED_LANGUAGES.map((lang) => (
-                <option key={lang.code} value={lang.code}>
-                  {lang.name}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              className={`btn-read-aloud ${isTranslating ? 'speaking' : ''}`}
-              onClick={() => onTranslateMessage && onTranslateMessage(msgId, message, translateTarget)}
-              title={`Translate message to ${targetLangObj.name} without altering original`}
-              disabled={isTranslating}
-            >
-              {isTranslating ? '⏳ Translating...' : `🌐 Translate (${targetLangObj.code.toUpperCase()})`}
-            </button>
-
-            {canRegenerate && onRegenerate && (
-              <button
-                type="button"
-                className="btn-read-aloud"
-                onClick={() => onRegenerate(msgId)}
-                title="Regenerate response"
-              >
-                🔄 Regenerate
-              </button>
-            )}
-          </div>
+          <MessageActions
+            sender="robot"
+            msgId={msgId}
+            message={message}
+            isLoading={isLoading}
+            isSpeaking={isSpeaking}
+            onSpeak={onSpeak}
+            onStopSpeech={onStopSpeech}
+            translateTarget={translateTarget}
+            onChangeTranslateTarget={setTranslateTarget}
+            onTranslateMessage={onTranslateMessage}
+            isTranslating={isTranslating}
+            onRegenerate={onRegenerate}
+            canRegenerate={canRegenerate}
+          />
+        )}
+        {sender === 'user' && !isEditing && (
+          <MessageActions
+            sender="user"
+            msgId={msgId}
+            message={message}
+            isLoading={isLoading}
+            onStartEdit={handleStartEdit}
+            canEdit={Boolean(onEditAndResend)}
+          />
         )}
       </div>
       {sender === 'user' && (

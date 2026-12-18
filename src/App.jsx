@@ -204,6 +204,7 @@ function AppContent() {
             translatingMsgId={chatStream.translatingMsgId}
             selectedLanguage={prefs.selectedLanguage}
             onRegenerate={chatStream.handleRegenerate}
+            onEditAndResend={chatStream.handleEditAndResend}
             onConfirmationDecision={chatStream.handleConfirmationDecision}
             isLoading={chatStream.isLoading}
           />

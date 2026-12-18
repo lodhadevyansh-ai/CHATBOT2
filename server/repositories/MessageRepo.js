@@ -94,10 +94,38 @@ export const MessageRepo = {
   async listByConversationForUser(conversationId, userId, { limit = 200, skip = 0 } = {}) {
     if (!conversationId || !userId) return [];
     return Message.find({ conversationId, userId })
-      .sort({ createdAt: 1 })
+      .sort({ createdAt: 1, _id: 1 })
       .skip(skip)
       .limit(limit)
       .lean();
+  },
+
+  /**
+   * Owner-scoped deterministic truncation for edit-and-resend and regenerate:
+   * deletes `fromMessageId` and all subsequent messages in the same conversation.
+   */
+  async deleteFromMessageForUser(conversationId, userId, fromMessageId) {
+    if (!conversationId || !userId || !fromMessageId) {
+      return { found: false, deletedCount: 0, remainingCount: 0 };
+    }
+    const ordered = await Message.find({ conversationId, userId })
+      .sort({ createdAt: 1, _id: 1 })
+      .select('_id')
+      .lean();
+
+    const targetIdStr = String(fromMessageId);
+    const targetIdx = ordered.findIndex((doc) => doc._id.toString() === targetIdStr);
+    if (targetIdx === -1) {
+      return { found: false, deletedCount: 0, remainingCount: ordered.length };
+    }
+
+    const idsToDelete = ordered.slice(targetIdx).map((doc) => doc._id);
+    const deletedCount = await this.deleteByIdsForUser(idsToDelete, userId);
+    return {
+      found: true,
+      deletedCount,
+      remainingCount: Math.max(0, ordered.length - deletedCount)
+    };
   },
 
   async deleteByConversationForUser(conversationId, userId) {

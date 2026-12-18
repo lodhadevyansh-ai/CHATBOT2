@@ -118,7 +118,7 @@ export function reconcilePersistedMessages(
     if (tempUserMsgId && msg.id === tempUserMsgId) {
       return {
         ...msg,
-        ...(persistedUserId ? { id: persistedUserId } : {})
+        ...(persistedUserId ? { id: persistedUserId, persistedMessageId: persistedUserId } : {})
       };
     }
 
@@ -143,9 +143,20 @@ export function reconcilePersistedMessages(
         assistantMessage?.terminationReason || metadata?.terminationReason || msg.terminationReason || null;
       const resolvedAgentProfile =
         assistantMessage?.agentProfile || metadata?.agentProfile || msg.agentProfile || null;
+      const resolvedProvider = assistantMessage?.provider || metadata?.provider || null;
+      const resolvedModel = assistantMessage?.model || metadata?.model || null;
+      const resolvedUsage = assistantMessage?.usage ?? metadata?.usage;
+      const resolvedFallbackFrom = assistantMessage?.fallbackFrom || metadata?.fallbackFrom || null;
+      const resolvedLatencyMs =
+        typeof assistantMessage?.latencyMs === 'number'
+          ? assistantMessage.latencyMs
+          : typeof metadata?.latencyMs === 'number'
+            ? metadata.latencyMs
+            : null;
+      const resolvedCostEstimate = metadata?.costEstimate ?? null;
       return {
         ...msg,
-        ...(persistedAssistantId ? { id: persistedAssistantId } : {}),
+        ...(persistedAssistantId ? { id: persistedAssistantId, persistedMessageId: persistedAssistantId } : {}),
         message: finalResponse,
         isStreaming: false,
         stopped: resolvedExecutionStatus === 'cancelled',
@@ -154,10 +165,12 @@ export function reconcilePersistedMessages(
         ...(resolvedExecutionStatus ? { executionStatus: resolvedExecutionStatus } : {}),
         ...(resolvedTerminationReason ? { terminationReason: resolvedTerminationReason } : {}),
         ...(resolvedAgentProfile ? { agentProfile: resolvedAgentProfile } : {}),
-        ...(metadata.provider ? { provider: metadata.provider } : {}),
-        ...(metadata.model ? { model: metadata.model } : {}),
-        ...(metadata.usage !== undefined ? { usage: metadata.usage } : {}),
-        ...(metadata.fallbackFrom ? { fallbackFrom: metadata.fallbackFrom } : {}),
+        ...(resolvedProvider ? { provider: resolvedProvider } : {}),
+        ...(resolvedModel ? { model: resolvedModel } : {}),
+        ...(resolvedUsage !== undefined ? { usage: resolvedUsage } : {}),
+        ...(resolvedFallbackFrom ? { fallbackFrom: resolvedFallbackFrom } : {}),
+        ...(resolvedLatencyMs !== null ? { latencyMs: resolvedLatencyMs } : {}),
+        ...(resolvedCostEstimate !== null ? { costEstimate: resolvedCostEstimate } : {}),
         ...(metadata.generationId ? { generationId: metadata.generationId } : {}),
         ...(metadata.executionId ? { executionId: metadata.executionId } : {})
       };
@@ -360,6 +373,7 @@ export async function streamChatResponse({
     }
   } catch (err) {
     if (signal?.aborted || err?.name === 'AbortError' || err?.aborted) {
+      try { await reader.cancel(); } catch { /* ignore */ }
       const abortErr = new Error('Generation stopped by user.');
       abortErr.name = 'AbortError';
       abortErr.aborted = true;
@@ -367,6 +381,12 @@ export async function streamChatResponse({
       throw abortErr;
     }
     throw err;
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* reader may already be released or closed */
+    }
   }
 
   if (streamErrorPayload) {

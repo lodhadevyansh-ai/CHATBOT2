@@ -92,6 +92,8 @@ function buildQAPairs(messages = [], attachmentMap = new Map()) {
 
       pairs.push({
         id: m._id.toString(),
+        userMessageId: m._id.toString(),
+        ...(hasAnswer ? { assistantMessageId: next._id.toString() } : {}),
         question: m.content || '',
         answer: hasAnswer ? (next.content || '') : '',
         attachments,
@@ -1871,6 +1873,52 @@ router.put(
     } catch (err) {
       console.error('Error updating conversation documents:', err.message);
       return res.status(500).json({ error: 'Failed to update conversation documents.' });
+    }
+  }
+);
+
+router.post(
+  '/conversations/:id/truncate',
+  requireAuth,
+  validateBody({
+    fromMessageId: { type: 'string', required: true, minLength: 1, maxLength: 64 }
+  }),
+  async (req, res) => {
+    if (!isMongoConnected()) {
+      return res.status(503).json({ error: 'Database temporarily unavailable.' });
+    }
+    try {
+      const convId = req.params.id;
+      const fromMessageId = String(req.body.fromMessageId || '').trim();
+
+      if (!mongoose.Types.ObjectId.isValid(convId)) {
+        return res.status(404).json({ error: 'Conversation not found.' });
+      }
+      if (!mongoose.Types.ObjectId.isValid(fromMessageId)) {
+        return res.status(400).json({ error: 'Invalid message ID.' });
+      }
+
+      const conv = await ConversationRepo.findByIdForUser(convId, req.user.id);
+      if (!conv) {
+        return res.status(404).json({ error: 'Conversation not found.' });
+      }
+
+      const result = await MessageRepo.deleteFromMessageForUser(conv._id, req.user.id, fromMessageId);
+      if (!result.found) {
+        return res.status(404).json({ error: 'Message not found in this conversation.' });
+      }
+
+      await ConversationRepo.syncMessageCountForUser(conv._id, req.user.id, result.remainingCount);
+
+      return res.json({
+        ok: true,
+        conversationId: conv._id.toString(),
+        deletedCount: result.deletedCount,
+        remainingCount: result.remainingCount
+      });
+    } catch (err) {
+      console.error('Error truncating conversation messages:', err.message);
+      return res.status(500).json({ error: 'Failed to update conversation history.' });
     }
   }
 );

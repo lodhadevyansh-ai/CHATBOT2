@@ -64,6 +64,16 @@ export const ConversationRepo = {
     ).lean();
   },
 
+  async syncMessageCountForUser(conversationId, userId, messageCount, options = {}) {
+    if (!conversationId || !userId) return null;
+    const safeCount = Number.isFinite(messageCount) && messageCount >= 0 ? Math.floor(messageCount) : 0;
+    return Conversation.findOneAndUpdate(
+      { _id: conversationId, userId },
+      { $set: { messageCount: safeCount, lastMessageAt: new Date() } },
+      { returnDocument: 'after', ...(options?.session ? { session: options.session } : {}) }
+    ).lean();
+  },
+
   async attachDocumentsForUser(conversationId, userId, documentIds = []) {
     if (!conversationId || !userId || !mongoose.Types.ObjectId.isValid(conversationId)) return null;
     const validIds = Array.isArray(documentIds)

@@ -52,16 +52,25 @@ export function useConversations({ token, onAbortActiveStream = null, onStopSpee
       if (conv && conv.messages) {
         const flattened = [];
         conv.messages.forEach((m) => {
+          const userPersistedId = m.userMessageId || m.id || null;
+          const assistantPersistedId = m.assistantMessageId || null;
           flattened.push({
             id: m.id + '-q',
+            ...(userPersistedId ? { persistedMessageId: userPersistedId } : {}),
             sender: 'user',
             message: m.question,
             attachments: m.attachments || []
           });
           flattened.push({
             id: m.id + '-a',
+            ...(assistantPersistedId ? { persistedMessageId: assistantPersistedId } : {}),
             sender: 'robot',
             message: m.answer,
+            ...(m.provider ? { provider: m.provider } : {}),
+            ...(m.model ? { model: m.model } : {}),
+            ...(m.fallbackFrom ? { fallbackFrom: m.fallbackFrom } : {}),
+            ...(typeof m.latencyMs === 'number' ? { latencyMs: m.latencyMs } : {}),
+            ...(m.usage ? { usage: m.usage } : {}),
             ...(Array.isArray(m.citations) && m.citations.length > 0 ? { citations: m.citations } : {}),
             ...(Array.isArray(m.toolTrace) && m.toolTrace.length > 0 ? { toolTrace: m.toolTrace } : {}),
             ...(m.executionStatus ? { executionStatus: m.executionStatus } : {}),

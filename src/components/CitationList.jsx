@@ -37,8 +37,14 @@ export function CitationList({ citations = [] }) {
               title={formatCitationSource(cit)}
               onClick={() => setActiveRef((prev) => (prev === cit.reference ? null : cit.reference))}
             >
+              <span className="citation-source-kind" aria-hidden="true">
+                {cit.sourceType === 'web' ? '🌐' : '📄'}
+              </span>
               <span className="citation-chip-ref">[{cit.reference}]</span>
               <span className="citation-chip-name">{cit.filename}</span>
+              {cit.sourceType === 'web' && cit.domain && (
+                <span className="citation-chip-page">{cit.domain}</span>
+              )}
               {cit.page !== null && <span className="citation-chip-page">p.{cit.page}</span>}
             </button>
           );
