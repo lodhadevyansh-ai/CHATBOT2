@@ -351,7 +351,7 @@ Make the React app maintainable, accessible and responsive and expose the new ba
 | # | Task | Fixes | Priority | Depends on |
 |---|---|---|---|---|
 | 6.1 [x] | ✅ Extract a centralized API client (`src/api/client.js`: `VITE_API_BASE_URL`, JWT auth, `ApiError` normalization, deduplicated HTTP 401 session-expiry handling, JSON/FormData/Blob/SSE streaming) and replace all 46 ad hoc backend `fetch` calls across `src/` (`tests/apiClient.test.js`, `docs/PHASE_6_1_IMPLEMENTATION_REPORT.md`, `npm test`: 349 passed / 0 failed) | audit §6 | P1 | Phase 1B |
-| 6.2 [ ] | Split `App.jsx`: move components to files, introduce hooks/Context; no behaviour change; add component tests first | FE-01 | P2 | 6.1, tests |
+| 6.2 [x] | ✅ Split `App.jsx` (2,640 → 273 lines): extracted `components/chat/*`, `components/layout/*`, `AuthContext` + `useAuth`, and 6 custom hooks (`useConversations`, `useMemories`, `useSpeech`, `useSocket`, `useChatStream`, `useAppPreferences`) with baseline + architecture/cycle tests (`tests/phase62FrontendBaseline.test.js`, `docs/PHASE_6_2_IMPLEMENTATION_REPORT.md`, 0 lint errors/warnings, clean Vite build) | FE-01 | P2 | 6.1, tests |
 | 6.3 [ ] | Replace mini-markdown with a sanitised markdown renderer (lists, tables, links, inline code, LaTeX/code highlighting); block/proxy remote images | FE-02, SEC-16 | P2 | – |
 | 6.4 [ ] | Chat improvements: streaming rendering, real Stop (`AbortController`), regenerate, edit-and-resend, copy, per-message provider/usage badge, citations list (Phase 3) | F-03 | P1 | Phase 2.9, 3.8 |
 | 6.5 [ ] | Model selection from `/api/models` (add Groq, accurate labels, capability hints) | FE-08 | P2 | Phase 2.11 |
