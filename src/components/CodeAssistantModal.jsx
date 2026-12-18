@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client';
 import './CodeAssistantModal.css';
 import { ZapIcon, BrainIcon, BugIcon, SparklesIcon, AnalyticsIcon } from './Icons';
+import { FormattedMessage } from './chat/FormattedMessage';
 
 const SAMPLE_CODES = [
   {
@@ -425,7 +426,7 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
 
                     <div className="analysis-text-render">
                       {typeof analysisResult === 'string' ? (
-                        <pre className="raw-markdown-pre">{analysisResult}</pre>
+                        <FormattedMessage text={analysisResult} />
                       ) : (
                         <div className="structured-analysis">
                           {analysisResult.explanation && (

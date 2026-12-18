@@ -1,0 +1,354 @@
+/* ==========================================================================
+   Phase 6.3: Secure Markdown, LaTeX (KaTeX), Tables & Code Highlighting CSS
+   Compatible with both Light (:root) and Dark ([data-theme="dark"]) themes.
+   ========================================================================== */
+
+.formatted-message-content {
+  line-height: 1.65;
+  font-size: 0.96rem;
+  color: inherit;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.formatted-message-content > :first-child {
+  margin-top: 0;
+}
+
+.formatted-message-content > :last-child {
+  margin-bottom: 0;
+}
+
+/* Paragraphs */
+.formatted-message-content .ai-paragraph {
+  margin: 0 0 12px 0;
+}
+
+/* Headings */
+.formatted-message-content .md-heading {
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text-primary);
+  margin: 18px 0 8px 0;
+}
+
+.formatted-message-content .md-h1 {
+  font-size: 1.4rem;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.formatted-message-content .md-h2 {
+  font-size: 1.22rem;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.formatted-message-content .md-h3 {
+  font-size: 1.08rem;
+}
+
+.formatted-message-content .md-h4 {
+  font-size: 1rem;
+}
+
+.formatted-message-content .md-h5,
+.formatted-message-content .md-h6 {
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+}
+
+/* Lists (explicitly restore padding/markers after global reset) */
+.formatted-message-content .md-list {
+  margin: 8px 0 12px 0;
+  padding-left: 1.5rem;
+}
+
+.formatted-message-content .md-ul {
+  list-style-type: disc;
+}
+
+.formatted-message-content .md-ul .md-ul {
+  list-style-type: circle;
+  margin: 4px 0 4px 0;
+}
+
+.formatted-message-content .md-ul .md-ul .md-ul {
+  list-style-type: square;
+}
+
+.formatted-message-content .md-ol {
+  list-style-type: decimal;
+}
+
+.formatted-message-content .md-ol .md-ol,
+.formatted-message-content .md-ul .md-ol,
+.formatted-message-content .md-ol .md-ul {
+  margin: 4px 0 4px 0;
+}
+
+.formatted-message-content .md-list-item {
+  margin-bottom: 5px;
+  line-height: 1.6;
+}
+
+.formatted-message-content .md-list-item > .ai-paragraph {
+  margin-bottom: 6px;
+}
+
+.formatted-message-content .md-list-item > .ai-paragraph:last-child {
+  margin-bottom: 0;
+}
+
+/* Blockquotes */
+.formatted-message-content .md-blockquote {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border-left: 3px solid var(--accent-primary);
+  background: var(--accent-subtle);
+  border-radius: 0 8px 8px 0;
+  color: var(--text-secondary);
+}
+
+.formatted-message-content .md-blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* Horizontal Rules */
+.formatted-message-content .md-hr {
+  border: none;
+  border-top: 1px solid var(--border-strong);
+  margin: 16px 0;
+}
+
+/* Links */
+.formatted-message-content .md-link {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-word;
+}
+
+.formatted-message-content .md-link:hover {
+  color: var(--accent-hover);
+}
+
+.formatted-message-content .md-unsafe-link {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
+/* Blocked Remote Images */
+.formatted-message-content .md-blocked-image {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  margin: 4px 0;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  background: var(--bg-chip);
+  border: 1px dashed var(--border-strong);
+}
+
+/* Tables */
+.formatted-message-content .md-table-wrapper {
+  width: 100%;
+  overflow-x: auto;
+  margin: 12px 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+}
+
+.formatted-message-content .md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  text-align: left;
+}
+
+.formatted-message-content .md-thead {
+  background: var(--bg-chip);
+}
+
+.formatted-message-content .md-th,
+.formatted-message-content .md-td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+  vertical-align: top;
+}
+
+.formatted-message-content .md-th:last-child,
+.formatted-message-content .md-td:last-child {
+  border-right: none;
+}
+
+.formatted-message-content .md-tbody .md-tr:last-child .md-td {
+  border-bottom: none;
+}
+
+.formatted-message-content .md-th {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.formatted-message-content .md-tbody .md-tr:nth-child(even) {
+  background: rgba(128, 128, 128, 0.05);
+}
+
+/* Inline Code */
+.formatted-message-content .md-inline-code {
+  font-family: 'SF Mono', Consolas, 'Liberation Mono', Menlo, Monaco, monospace;
+  font-size: 0.86em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(128, 128, 128, 0.14);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+[data-theme="dark"] .formatted-message-content .md-inline-code {
+  background: rgba(255, 255, 255, 0.09);
+  color: #f3f4f6;
+}
+
+/* Fenced Code Blocks */
+.formatted-message-content .ai-code-block {
+  background: #0d1117;
+  color: #e6edf3;
+  border-radius: 10px;
+  margin: 14px 0;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.formatted-message-content .ai-code-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 14px;
+  background: #161b22;
+  color: #9ca3af;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.formatted-message-content .btn-copy-code.copied {
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+}
+
+.formatted-message-content .ai-code-pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font-family: 'SF Mono', Consolas, 'Liberation Mono', Menlo, Monaco, monospace;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  tab-size: 2;
+  white-space: pre;
+}
+
+/* Reset inline-code styling when code sits inside a fenced pre block */
+.formatted-message-content .ai-code-pre code,
+.formatted-message-content .ai-code-pre .md-inline-code {
+  display: block;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #e6edf3;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* Syntax Highlighting Tokens (GitHub Dark palette inside dark code blocks) */
+.formatted-message-content .hljs {
+  background: transparent;
+  color: #e6edf3;
+}
+
+.formatted-message-content .hljs-comment,
+.formatted-message-content .hljs-quote {
+  color: #8b949e;
+  font-style: italic;
+}
+
+.formatted-message-content .hljs-keyword,
+.formatted-message-content .hljs-selector-tag,
+.formatted-message-content .hljs-subst {
+  color: #ff7b72;
+}
+
+.formatted-message-content .hljs-string,
+.formatted-message-content .hljs-doctag,
+.formatted-message-content .hljs-regexp {
+  color: #a5d6ff;
+}
+
+.formatted-message-content .hljs-number,
+.formatted-message-content .hljs-literal,
+.formatted-message-content .hljs-variable,
+.formatted-message-content .hljs-template-variable,
+.formatted-message-content .hljs-tag .hljs-attr {
+  color: #79c0ff;
+}
+
+.formatted-message-content .hljs-title,
+.formatted-message-content .hljs-section,
+.formatted-message-content .hljs-selector-id {
+  color: #d2a8ff;
+}
+
+.formatted-message-content .hljs-type,
+.formatted-message-content .hljs-class .hljs-title,
+.formatted-message-content .hljs-built_in,
+.formatted-message-content .hljs-builtin-name {
+  color: #ffa657;
+}
+
+.formatted-message-content .hljs-tag,
+.formatted-message-content .hljs-name,
+.formatted-message-content .hljs-attribute {
+  color: #7ee787;
+}
+
+.formatted-message-content .hljs-meta {
+  color: #79c0ff;
+}
+
+.formatted-message-content .hljs-addition {
+  color: #aff5b4;
+  background-color: rgba(46, 160, 67, 0.18);
+}
+
+.formatted-message-content .hljs-deletion {
+  color: #ffdcd7;
+  background-color: rgba(248, 81, 73, 0.18);
+}
+
+/* LaTeX / KaTeX Rendering */
+.formatted-message-content .katex {
+  font-size: 1.04em;
+}
+
+.formatted-message-content .katex-display {
+  margin: 14px 0;
+  padding: 6px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+}
+
+.formatted-message-content .katex-display > .katex {
+  white-space: nowrap;
+}
