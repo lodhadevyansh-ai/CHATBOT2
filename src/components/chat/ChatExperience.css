@@ -1,0 +1,202 @@
+/* ==========================================================================
+   Phase 6.4: Chat Experience Improvements — Metadata Badges, Message Actions,
+   and Inline User Message Edit-and-Resend
+   ========================================================================== */
+
+/* Per-Message Provider & Usage Metadata Bar */
+.message-metadata-bar {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.message-metadata-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.msg-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  background: var(--bg-chip);
+  border: 1px solid var(--border-subtle);
+}
+
+.msg-meta-provider {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.msg-meta-details-toggle {
+  background: transparent;
+  border: none;
+  padding: 2px 6px;
+  font-size: 0.72rem;
+  color: var(--accent-primary);
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.msg-meta-details-toggle:hover {
+  background: var(--accent-subtle);
+}
+
+.msg-meta-popover {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-subtle);
+}
+
+.msg-meta-kv strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* Copy Button Feedback States */
+.btn-read-aloud.copied,
+.btn-msg-action.copied {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.4);
+  background: rgba(22, 163, 74, 0.1);
+}
+
+.btn-read-aloud.error,
+.btn-msg-action.error {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.4);
+  background: rgba(220, 38, 38, 0.1);
+}
+
+/* User Message Actions (Copy / Edit) */
+.user-message-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+  opacity: 0.75;
+  transition: opacity 0.15s ease;
+}
+
+.chat-message-user:hover .user-message-actions,
+.chat-message-user:focus-within .user-message-actions {
+  opacity: 1;
+}
+
+.btn-msg-action {
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.74rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-msg-action:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-card-hover);
+}
+
+.btn-msg-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Inline User Message Editor */
+.user-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: min(460px, 72vw);
+}
+
+.user-edit-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-primary);
+  background: var(--bg-input-focus);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.user-edit-hint {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.user-edit-error {
+  font-size: 0.78rem;
+  color: #ef4444;
+}
+
+.user-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.btn-edit-cancel,
+.btn-edit-save {
+  padding: 5px 12px;
+  border-radius: 7px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--border-strong);
+  transition: all 0.15s ease;
+}
+
+.btn-edit-cancel {
+  background: var(--bg-card);
+  color: var(--text-secondary);
+}
+
+.btn-edit-cancel:hover:not(:disabled) {
+  background: var(--bg-card-hover);
+  color: var(--text-primary);
+}
+
+.btn-edit-save {
+  background: var(--accent-primary);
+  color: #ffffff;
+  border-color: var(--accent-primary);
+}
+
+.btn-edit-save:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btn-edit-save:disabled,
+.btn-edit-cancel:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Source Type Icon in Citations */
+.citation-source-kind {
+  font-size: 0.78em;
+  margin-right: 3px;
+}

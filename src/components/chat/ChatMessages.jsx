@@ -1,6 +1,7 @@
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, useCallback } from 'react';
 import RobotProfileImage from '../../assets/robot.png';
 import { EditIcon, PaletteIcon, GlobeIcon, CodeIcon, PromptIcon } from '../Icons';
+import { isNearBottom } from '../../utils/chatMessageHelpers';
 import { ChatMessage } from './ChatMessage';
 
 export function TypingIndicator({ isBotTyping, typingUsers }) {
@@ -58,19 +59,32 @@ export function ChatMessages({
   translatingMsgId,
   selectedLanguage,
   onRegenerate,
+  onEditAndResend,
   onConfirmationDecision,
   isLoading
 }) {
   const chatMessagesRef = useRef(null);
+  const shouldAutoScrollRef = useRef(true);
+  const prevMsgCountRef = useRef(0);
+
+  const handleScroll = useCallback(() => {
+    const containerElem = chatMessagesRef.current;
+    if (!containerElem) return;
+    shouldAutoScrollRef.current = isNearBottom(containerElem, 100);
+  }, []);
+
   useEffect(() => {
     const containerElem = chatMessagesRef.current;
-    if (containerElem) {
+    const messageCountChanged = chatMessages.length !== prevMsgCountRef.current;
+    prevMsgCountRef.current = chatMessages.length;
+
+    if (containerElem && (shouldAutoScrollRef.current || messageCountChanged)) {
       containerElem.scrollTop = containerElem.scrollHeight;
     }
   }, [chatMessages, isBotTyping, typingUsers]);
 
   return (
-    <div className="chat-messages-container" ref={chatMessagesRef}>
+    <div className="chat-messages-container" ref={chatMessagesRef} onScroll={handleScroll}>
       {!user && (
         <div className="guest-banner">
           <span>🔒 You are chatting as a guest. </span>
@@ -153,6 +167,7 @@ export function ChatMessages({
 
       {chatMessages.map((chatMessage, index) => {
         const isLatestRobotMessage = chatMessage.sender === 'robot' && index === chatMessages.length - 1;
+        const hasSubsequentMessages = index < chatMessages.length - 1;
         return (
           <ChatMessage
             key={chatMessage.id}
@@ -169,8 +184,15 @@ export function ChatMessages({
             executionStatus={chatMessage.executionStatus}
             terminationReason={chatMessage.terminationReason}
             agentProfile={chatMessage.agentProfile}
+            provider={chatMessage.provider || null}
+            model={chatMessage.model || null}
+            usage={chatMessage.usage || null}
+            fallbackFrom={chatMessage.fallbackFrom || null}
+            latencyMs={typeof chatMessage.latencyMs === 'number' ? chatMessage.latencyMs : null}
+            costEstimate={chatMessage.costEstimate || null}
             isStreaming={Boolean(chatMessage.isStreaming)}
             stopped={Boolean(chatMessage.stopped)}
+            isLoading={isLoading}
             onSpeak={onSpeak}
             onStopSpeech={onStopSpeech}
             isSpeaking={speakingMsgId === chatMessage.id}
@@ -182,6 +204,8 @@ export function ChatMessages({
             selectedLanguage={selectedLanguage}
             onRegenerate={onRegenerate}
             canRegenerate={isLatestRobotMessage && !isLoading}
+            onEditAndResend={onEditAndResend}
+            hasSubsequentMessages={hasSubsequentMessages}
           />
         );
       })}

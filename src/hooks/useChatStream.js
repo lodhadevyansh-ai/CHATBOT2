@@ -14,6 +14,7 @@ import {
 import { applyResearchEventToMessages } from '../utils/researchProgressState';
 import { upsertConfirmation, submitConfirmationDecision } from '../utils/confirmationState';
 import { buildGenerationModelPayload } from '../utils/modelsApi';
+import { buildHistoryPairs, resolvePersistedMessageId } from '../utils/chatMessageHelpers';
 
 function formatClientError(errorObj) {
   const code = String(errorObj?.code || '').toUpperCase();
@@ -63,6 +64,7 @@ export function useChatStream({
   const activeStreamControllerRef = useRef(null);
   const activeAssistantMsgIdRef = useRef(null);
   const activeExecutionIdRef = useRef(null);
+  const activeStreamConvIdRef = useRef(null);
 
   useEffect(() => {
     return () => {
@@ -70,23 +72,37 @@ export function useChatStream({
         activeStreamControllerRef.current.abort();
         activeStreamControllerRef.current = null;
       }
+      activeAssistantMsgIdRef.current = null;
+      activeExecutionIdRef.current = null;
+      activeStreamConvIdRef.current = null;
     };
   }, []);
 
   const abortActiveStream = useCallback(() => {
+    const activeExecutionId = activeExecutionIdRef.current;
+    if (activeExecutionId) {
+      cancelActiveExecutionRequest({ executionId: activeExecutionId, token }).catch(() => {});
+      activeExecutionIdRef.current = null;
+    }
     if (activeStreamControllerRef.current) {
       activeStreamControllerRef.current.abort();
       activeStreamControllerRef.current = null;
       activeAssistantMsgIdRef.current = null;
-      activeExecutionIdRef.current = null;
+      activeStreamConvIdRef.current = null;
       setIsLoading(false);
     }
-  }, []);
+  }, [token]);
 
   const handleStopGeneration = useCallback(() => {
     const activeController = activeStreamControllerRef.current;
     const activeMsgId = activeAssistantMsgIdRef.current;
     const activeExecutionId = activeExecutionIdRef.current;
+    const streamConvId = activeStreamConvIdRef.current;
+
+    // Never allow one conversation's Stop button to cancel another conversation's stream
+    if (streamConvId && activeConvId && streamConvId !== activeConvId) {
+      return;
+    }
 
     if (activeExecutionId) {
       cancelActiveExecutionRequest({ executionId: activeExecutionId, token }).catch(() => {});
@@ -97,12 +113,13 @@ export function useChatStream({
       activeController.abort();
       activeStreamControllerRef.current = null;
     }
+    activeStreamConvIdRef.current = null;
     if (activeMsgId) {
       setChatMessages((prev) => markMessageStopped(prev, activeMsgId));
       activeAssistantMsgIdRef.current = null;
     }
     setIsLoading(false);
-  }, [token, setChatMessages]);
+  }, [token, activeConvId, setChatMessages]);
 
   const runStreamedGeneration = useCallback(
     async ({ inputText, attachments = [], historyContext = [], userMsgId = null, assistantMsgId }) => {
@@ -112,7 +129,11 @@ export function useChatStream({
       const controller = new AbortController();
       activeStreamControllerRef.current = controller;
       activeAssistantMsgIdRef.current = assistantMsgId;
+      activeStreamConvIdRef.current = activeConvId || null;
       setIsLoading(true);
+
+      const isStreamStillActive = () =>
+        !controller.signal.aborted && activeStreamControllerRef.current === controller;
 
       const generateHeaders = { 'Content-Type': 'application/json' };
       if (token) generateHeaders['Authorization'] = `Bearer ${token}`;
@@ -151,20 +172,21 @@ export function useChatStream({
           body: requestBody,
           signal: controller.signal,
           onStart: (startPayload) => {
+            if (!isStreamStillActive()) return;
             if (startPayload?.executionId) {
               activeExecutionIdRef.current = startPayload.executionId;
             }
           },
           onProgress: (evt) => {
-            if (controller.signal.aborted) return;
+            if (!isStreamStillActive()) return;
             setChatMessages((prev) => applyExecutionProgressToMessages(prev, assistantMsgId, evt));
           },
           onResearch: (evt) => {
-            if (controller.signal.aborted) return;
+            if (!isStreamStillActive()) return;
             setChatMessages((prev) => applyResearchEventToMessages(prev, assistantMsgId, evt));
           },
           onConfirmation: (evt) => {
-            if (!evt || !evt.approvalId) return;
+            if (!isStreamStillActive() || !evt || !evt.approvalId) return;
             setChatMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantMsgId
@@ -174,17 +196,25 @@ export function useChatStream({
             );
           },
           onToken: (delta) => {
-            if (controller.signal.aborted) return;
+            if (!isStreamStillActive()) return;
             setChatMessages((prev) => appendTokenToMessage(prev, assistantMsgId, delta));
           },
           onMetadata: (meta) => {
+            if (!isStreamStillActive()) return;
             finalMeta = { ...finalMeta, ...(meta || {}) };
           }
         });
 
-        finalResponse = typeof result?.response === 'string' ? result.response : '';
-        finalMeta = { ...finalMeta, ...(result || {}) };
-        notifyNewMemories?.(finalMeta.newMemories, finalMeta.pendingMemories);
+        if (!isStreamStillActive()) {
+          wasAborted = true;
+        } else {
+          finalResponse = typeof result?.response === 'string' ? result.response : '';
+          if (!finalResponse.trim()) {
+            finalResponse = '⚠️ The model returned an empty response. Please try regenerating.';
+          }
+          finalMeta = { ...finalMeta, ...(result || {}) };
+          notifyNewMemories?.(finalMeta.newMemories, finalMeta.pendingMemories);
+        }
       } catch (err) {
         if (controller.signal.aborted || err?.aborted || err?.name === 'AbortError' || err?.isAborted) {
           wasAborted = true;
@@ -201,11 +231,12 @@ export function useChatStream({
           activeStreamControllerRef.current = null;
           activeAssistantMsgIdRef.current = null;
           activeExecutionIdRef.current = null;
+          activeStreamConvIdRef.current = null;
           setIsLoading(false);
         }
       }
 
-      if (wasAborted) {
+      if (wasAborted || controller.signal.aborted) {
         setChatMessages((prev) => markMessageStopped(prev, assistantMsgId));
         return;
       }
@@ -300,6 +331,8 @@ export function useChatStream({
 
   const handleRegenerate = useCallback(
     async (assistantMsgId) => {
+      if (isLoading || activeStreamControllerRef.current) return;
+
       const targetIdx = chatMessages.findIndex((m) => m.id === assistantMsgId && m.sender === 'robot');
       if (targetIdx <= 0) return;
 
@@ -309,30 +342,122 @@ export function useChatStream({
       handleStopSpeech?.();
 
       const priorMessages = chatMessages.slice(0, targetIdx - 1);
-      const historyContext = priorMessages
-        .filter((m) => m.message !== '__loading__')
-        .reduce((acc, curr, idx, arr) => {
-          if (curr.sender === 'user' && arr[idx + 1] && arr[idx + 1].sender === 'robot') {
-            acc.push({ question: curr.message, answer: arr[idx + 1].message });
-          }
-          return acc;
-        }, []);
+      const historyContext = buildHistoryPairs(priorMessages);
 
-      setChatMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantMsgId ? { ...m, message: '__loading__', isStreaming: true, stopped: false } : m
-        )
-      );
+      // If persisted in MongoDB, truncate from the preceding user message first so
+      // atomic persistence on regenerate does not create duplicate user messages.
+      const persistedUserId = resolvePersistedMessageId(prevUserMsg);
+      if (token && activeConvId && persistedUserId) {
+        try {
+          await api.post(
+            `/api/chat/conversations/${encodeURIComponent(activeConvId)}/truncate`,
+            { fromMessageId: persistedUserId },
+            { token }
+          );
+        } catch (err) {
+          console.warn('Failed to prepare persisted conversation for regenerate:', err);
+          return { ok: false, error: formatClientError(err) };
+        }
+      }
+
+      const freshAssistantId = assistantMsgId;
+      setChatMessages([
+        ...priorMessages,
+        prevUserMsg,
+        {
+          id: freshAssistantId,
+          sender: 'robot',
+          message: '__loading__',
+          isStreaming: true,
+          stopped: false
+        }
+      ]);
 
       await runStreamedGeneration({
         inputText: prevUserMsg.message || '',
         attachments: prevUserMsg.attachments || [],
         historyContext,
         userMsgId: prevUserMsg.id,
-        assistantMsgId
+        assistantMsgId: freshAssistantId
       });
+      return { ok: true };
     },
-    [chatMessages, setChatMessages, handleStopSpeech, runStreamedGeneration]
+    [isLoading, chatMessages, token, activeConvId, setChatMessages, handleStopSpeech, runStreamedGeneration]
+  );
+
+  const handleEditAndResend = useCallback(
+    async (userMsgId, editedText) => {
+      if (isLoading || activeStreamControllerRef.current) {
+        return { ok: false, error: 'Wait for the current response to finish or stop it first.' };
+      }
+
+      const targetIdx = chatMessages.findIndex((m) => m.id === userMsgId && m.sender === 'user');
+      if (targetIdx === -1) {
+        return { ok: false, error: 'Message not found.' };
+      }
+
+      const targetUserMsg = chatMessages[targetIdx];
+      const trimmedText = typeof editedText === 'string' ? editedText.trim() : '';
+      const preservedAttachments = Array.isArray(targetUserMsg.attachments) ? targetUserMsg.attachments : [];
+
+      if (!trimmedText && preservedAttachments.length === 0) {
+        return { ok: false, error: 'Edited message cannot be empty.' };
+      }
+
+      handleStopSpeech?.();
+
+      // Truncate persisted history from this user message onward before mutating UI state
+      // so a failed backend call never corrupts the conversation view.
+      const persistedUserId = resolvePersistedMessageId(targetUserMsg);
+      if (token && activeConvId && persistedUserId) {
+        try {
+          await api.post(
+            `/api/chat/conversations/${encodeURIComponent(activeConvId)}/truncate`,
+            { fromMessageId: persistedUserId },
+            { token }
+          );
+        } catch (err) {
+          console.warn('Failed to truncate conversation for edit-and-resend:', err);
+          return { ok: false, error: formatClientError(err) };
+        }
+      }
+
+      const priorMessages = chatMessages.slice(0, targetIdx);
+      const historyContext = buildHistoryPairs(priorMessages);
+      const updatedUserMsgId = generateId();
+      const newAssistantMsgId = generateId();
+
+      const updatedUserMsg = {
+        ...targetUserMsg,
+        id: updatedUserMsgId,
+        persistedMessageId: undefined,
+        message: trimmedText,
+        attachments: preservedAttachments
+      };
+
+      setChatMessages([
+        ...priorMessages,
+        updatedUserMsg,
+        {
+          id: newAssistantMsgId,
+          sender: 'robot',
+          message: '__loading__',
+          isStreaming: true,
+          stopped: false
+        }
+      ]);
+
+      await runStreamedGeneration({
+        inputText: trimmedText,
+        attachments: preservedAttachments,
+        historyContext,
+        userMsgId: updatedUserMsgId,
+        assistantMsgId: newAssistantMsgId
+      });
+
+      return { ok: true };
+    },
+    [isLoading, chatMessages, token, activeConvId, setChatMessages, handleStopSpeech, runStreamedGeneration]
   );
 
   const handleConfirmationDecision = useCallback(
@@ -419,6 +544,7 @@ export function useChatStream({
     handleStopGeneration,
     handleSendMessage,
     handleRegenerate,
+    handleEditAndResend,
     handleConfirmationDecision,
     translatedMessagesMap,
     translatingMsgId,

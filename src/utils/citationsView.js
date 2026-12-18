@@ -5,10 +5,23 @@
  * exclusively on trusted server metadata.
  */
 
-function isSafeHttpUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+function sanitizeCitationUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  let cleaned = '';
+  for (let i = 0; i < rawUrl.length; i += 1) {
+    const code = rawUrl.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) {
+      cleaned += rawUrl[i];
+    }
+  }
+  return cleaned.trim();
+}
+
+export function isSafeHttpUrl(rawUrl) {
+  const cleaned = sanitizeCitationUrl(rawUrl);
+  if (!cleaned || cleaned.startsWith('//')) return false;
   try {
-    const parsed = new URL(rawUrl.trim());
+    const parsed = new URL(cleaned);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
     return false;
@@ -19,6 +32,7 @@ export function normalizeCitationList(citations = []) {
   if (!Array.isArray(citations) || citations.length === 0) return [];
 
   const seenRefs = new Set();
+  const seenKeys = new Set();
   const normalized = [];
 
   for (const item of citations) {
@@ -26,25 +40,40 @@ export function normalizeCitationList(citations = []) {
     const reference = Number(item.reference);
     if (!Number.isInteger(reference) || reference < 1) continue;
     if (seenRefs.has(reference)) continue;
-    seenRefs.add(reference);
 
-    const isWeb = item.sourceType === 'web' || (typeof item.url === 'string' && isSafeHttpUrl(item.url));
-    if (isWeb && isSafeHttpUrl(item.url)) {
+    const cleanUrl = sanitizeCitationUrl(item.url);
+    const hasSafeUrl = isSafeHttpUrl(cleanUrl);
+    const isWeb = item.sourceType === 'web' || hasSafeUrl;
+
+    if (isWeb && hasSafeUrl) {
+      const dedupeKey = `web:${cleanUrl}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenRefs.add(reference);
+      seenKeys.add(dedupeKey);
+
+      let derivedDomain = typeof item.domain === 'string' ? item.domain.trim() : '';
+      if (!derivedDomain) {
+        try {
+          derivedDomain = new URL(cleanUrl).hostname.replace(/^www\./i, '');
+        } catch {
+          derivedDomain = '';
+        }
+      }
       const title =
         typeof item.title === 'string' && item.title.trim()
           ? item.title.trim()
           : typeof item.filename === 'string' && item.filename.trim()
             ? item.filename.trim()
-            : item.domain || item.url;
+            : derivedDomain || cleanUrl;
       normalized.push({
         reference,
         sourceType: 'web',
-        chunkId: String(item.chunkId || `web:${item.url}`),
+        chunkId: String(item.chunkId || dedupeKey),
         documentId: '',
         filename: title,
         title,
-        url: item.url.trim(),
-        domain: typeof item.domain === 'string' ? item.domain.trim() : '',
+        url: cleanUrl,
+        domain: derivedDomain,
         publishedAt: item.publishedAt || null,
         retrievedAt: item.retrievedAt || null,
         excerpt: typeof item.excerpt === 'string' ? item.excerpt : '',
@@ -56,16 +85,23 @@ export function normalizeCitationList(citations = []) {
     const filename =
       typeof item.filename === 'string' && item.filename.trim()
         ? item.filename.trim()
-        : 'Document';
+        : typeof item.title === 'string' && item.title.trim()
+          ? item.title.trim()
+          : 'Document';
     const page =
       typeof item.page === 'number' && Number.isInteger(item.page) && item.page >= 1
         ? item.page
         : null;
+    const chunkId = String(item.chunkId || item.id || '');
+    const dedupeKey = chunkId ? `doc:${chunkId}` : `doc:${filename}:${page ?? 'none'}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenRefs.add(reference);
+    seenKeys.add(dedupeKey);
 
     normalized.push({
       reference,
       sourceType: 'document',
-      chunkId: String(item.chunkId || item.id || ''),
+      chunkId,
       documentId: String(item.documentId || ''),
       filename,
       page
