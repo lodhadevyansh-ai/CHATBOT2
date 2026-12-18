@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { api } from '../api/client';
 import './DeleteAccountModal.css';
 import { TrashIcon } from './Icons';
 
@@ -74,29 +75,12 @@ export function DeleteAccountModal({
     setLoading(true);
 
     try {
-      const res = await fetch('/api/auth/delete-account', {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${targetToken}`
-        },
-        body: JSON.stringify({ password })
+      const data = await api.delete('/api/auth/delete-account', {
+        token: targetToken,
+        body: { password }
       });
 
-      let data = {};
-      const contentType = res.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        data = await res.json();
-      } else {
-        const text = await res.text();
-        throw new Error(text || `Server error (${res.status}).`);
-      }
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to delete account.');
-      }
-
-      setSuccess(data.message || 'Account successfully deleted.');
+      setSuccess(data?.message || 'Account successfully deleted.');
       setTimeout(() => {
         if (onAccountDeleted) onAccountDeleted(currentAccount);
         onClose();

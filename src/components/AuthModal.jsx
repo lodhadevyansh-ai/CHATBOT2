@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { api } from '../api/client';
 import './AuthModal.css';
 
 export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess }) {
@@ -52,29 +53,7 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
 
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ loginIdentifier, password })
-      });
-
-      let data = {};
-      const contentType = res.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        try {
-          data = await res.json();
-        } catch {
-          throw new Error('Invalid JSON response received from server.');
-        }
-      } else {
-        const text = await res.text();
-        throw new Error(text || `Server error (${res.status}). Please check server status.`);
-      }
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Login failed.');
-      }
-
+      const data = await api.post('/api/auth/login', { loginIdentifier, password }, { auth: false });
       setSuccess('Logged in successfully!');
       setTimeout(() => {
         onAuthSuccess(data.user, data.token);
@@ -109,29 +88,7 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
 
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/signup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, email, password })
-      });
-
-      let data = {};
-      const contentType = res.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        try {
-          data = await res.json();
-        } catch {
-          throw new Error('Invalid JSON response received from server.');
-        }
-      } else {
-        const text = await res.text();
-        throw new Error(text || `Server error (${res.status}). Please check server status.`);
-      }
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Signup failed.');
-      }
-
+      const data = await api.post('/api/auth/signup', { username, email, password }, { auth: false });
       setSuccess('Account created! Logging you in...');
       setTimeout(() => {
         onAuthSuccess(data.user, data.token);
@@ -157,18 +114,8 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
 
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/forgot-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ emailOrUsername: forgotIdentifier })
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to find account.');
-      }
-
-      setSuccess(data.message || 'If an account matches that email or username, a verification code has been sent.');
+      const data = await api.post('/api/auth/forgot-password', { emailOrUsername: forgotIdentifier }, { auth: false });
+      setSuccess(data?.message || 'If an account matches that email or username, a verification code has been sent.');
       setResetCode('');
       setResetStep(2);
     } catch (err) {
@@ -201,21 +148,15 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
 
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/reset-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      await api.post(
+        '/api/auth/reset-password',
+        {
           emailOrUsername: forgotIdentifier,
           resetToken: resetCode,
           newPassword
-        })
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to reset password.');
-      }
-
+        },
+        { auth: false }
+      );
       setSuccess('Password updated successfully! Switching to login...');
       setTimeout(() => {
         setLoginIdentifier(forgotIdentifier);

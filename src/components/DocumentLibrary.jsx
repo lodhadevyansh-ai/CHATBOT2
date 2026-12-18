@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { api } from '../api/client';
 import { ClearIcon, PaperclipIcon } from './Icons';
 import './DocumentLibrary.css';
 
@@ -52,13 +53,8 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
       return;
     }
     try {
-      const res = await fetch('/api/documents/ocr-status', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setOcrStatus(data.ocr || null);
-      }
+      const data = await api.get('/api/documents/ocr-status', { token });
+      setOcrStatus(data?.ocr || null);
     } catch {
       // Non-fatal OCR status refresh failure
     }
@@ -70,13 +66,8 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
       return;
     }
     try {
-      const res = await fetch('/api/documents/quota', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setQuota(data.quota || null);
-      }
+      const data = await api.get('/api/documents/quota', { token });
+      setQuota(data?.quota || null);
     } catch {
       // Non-fatal quota display refresh failure
     }
@@ -93,21 +84,13 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
       setIsLoading(true);
       setLoadError(null);
       try {
-        const res = await fetch(`/api/documents?page=${page}&limit=${PAGE_LIMIT}`, {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.error || `Failed to load documents (${res.status})`);
-        }
-        setDocuments(Array.isArray(data.documents) ? data.documents : []);
+        const data = await api.get(`/api/documents?page=${page}&limit=${PAGE_LIMIT}`, { token });
+        setDocuments(Array.isArray(data?.documents) ? data.documents : []);
         setPagination(
-          data.pagination || {
+          data?.pagination || {
             page,
             limit: PAGE_LIMIT,
-            total: Array.isArray(data.documents) ? data.documents.length : 0,
+            total: Array.isArray(data?.documents) ? data.documents.length : 0,
             totalPages: 1,
             hasMore: false
           }
@@ -141,21 +124,14 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
     setUploadError(null);
     setUploadNotice(null);
     try {
-      const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}/reprocess`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setUploadError(data.error || `Failed to reprocess "${doc.filename}".`);
-      } else {
-        setUploadNotice(
-          `Reprocessed "${doc.filename}" (${data.document?.chunkCount ?? doc.chunkCount} chunks).`
-        );
-      }
+      const data = await api.post(`/api/documents/${encodeURIComponent(doc.id)}/reprocess`, undefined, { token });
+      setUploadNotice(
+        `Reprocessed "${doc.filename}" (${data?.document?.chunkCount ?? doc.chunkCount} chunks).`
+      );
       await Promise.all([fetchDocuments(pagination.page), fetchQuota()]);
     } catch (err) {
-      setUploadError(err?.message || 'Failed to reprocess document.');
+      setUploadError(err?.message || `Failed to reprocess "${doc.filename}".`);
+      await Promise.all([fetchDocuments(pagination.page), fetchQuota()]);
     } finally {
       setBusyDocId(null);
     }
@@ -167,14 +143,7 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
     setUploadError(null);
     setUploadNotice(null);
     try {
-      const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `Failed to delete "${doc.filename}".`);
-      }
+      await api.delete(`/api/documents/${encodeURIComponent(doc.id)}`, { token });
       setConfirmDeleteId(null);
       setUploadNotice(`Deleted "${doc.filename}".`);
       const nextPage = documents.length === 1 && pagination.page > 1 ? pagination.page - 1 : pagination.page;
@@ -202,26 +171,9 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
       const uploadUrl = activeConversationId
         ? `/api/documents?conversationId=${encodeURIComponent(activeConversationId)}`
         : '/api/documents';
-      const res = await fetch(uploadUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`
-        },
-        body: formData
-      });
-      const data = await res.json().catch(() => ({}));
+      const data = await api.post(uploadUrl, formData, { token });
 
-      if (!res.ok) {
-        if (data.document) {
-          // Document was saved in GridFS/MongoDB but failed extraction or embedding.
-          setUploadError(data.error || data.document.error || 'Document processing failed.');
-          await Promise.all([fetchDocuments(1), fetchQuota()]);
-          return;
-        }
-        throw new Error(data.error || `Upload failed (${res.status})`);
-      }
-
-      const uploadedDoc = data.document;
+      const uploadedDoc = data?.document;
       setUploadNotice(
         uploadedDoc
           ? `Ingested "${uploadedDoc.filename}" (${uploadedDoc.chunkCount} chunk${uploadedDoc.chunkCount === 1 ? '' : 's'}).`
@@ -230,6 +182,9 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
       await Promise.all([fetchDocuments(1), fetchQuota()]);
     } catch (err) {
       setUploadError(err?.message || 'Failed to upload document.');
+      if (err?.status === 422 || err?.status === 500) {
+        await Promise.all([fetchDocuments(1), fetchQuota()]);
+      }
     } finally {
       setIsUploading(false);
     }

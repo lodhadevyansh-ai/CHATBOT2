@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { api } from '../api/client';
 import './GlobalSearchModal.css';
 
 export function GlobalSearchModal({
@@ -35,15 +36,11 @@ export function GlobalSearchModal({
   const fetchSearchResults = useCallback(async (q) => {
     try {
       setLoading(true);
-      const headers = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const res = await fetch(`/api/chat/search?q=${encodeURIComponent(q)}`, { headers });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.results) {
-          setResults(json.results);
-        }
+      const json = await api.get(`/api/chat/search?q=${encodeURIComponent(q)}`, {
+        token: token || undefined
+      });
+      if (json?.results) {
+        setResults(json.results);
       }
     } catch (err) {
       console.warn('Search query failed:', err);

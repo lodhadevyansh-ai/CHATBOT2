@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { api } from '../api/client';
 import {
   fetchVoiceStatus,
   transcribeAudioRequest,
@@ -95,12 +96,9 @@ export function VoiceAssistantControls({
       }
 
       try {
-        const res = await fetch('/api/auth/voice-preferences', {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (res.ok && !cancelled) {
-          const data = await res.json().catch(() => ({}));
-          const prefs = data.voicePreferences || {};
+        const data = await api.get('/api/auth/voice-preferences', { token });
+        if (!cancelled) {
+          const prefs = data?.voicePreferences || {};
           if (prefs.provider === 'openai' || prefs.provider === 'browser') {
             setPreferredProvider(prefs.provider);
           }
@@ -128,14 +126,7 @@ export function VoiceAssistantControls({
   const persistServerPrefs = async (patch) => {
     if (!token) return;
     try {
-      await fetch('/api/auth/voice-preferences', {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(patch)
-      });
+      await api.patch('/api/auth/voice-preferences', patch, { token });
     } catch {
       // Non-fatal preference save failure
     }

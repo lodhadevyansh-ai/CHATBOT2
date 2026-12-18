@@ -350,7 +350,7 @@ Make the React app maintainable, accessible and responsive and expose the new ba
 
 | # | Task | Fixes | Priority | Depends on |
 |---|---|---|---|---|
-| 6.1 [ ] | Extract an API client (base URL from env, auth header, error normalisation, 401 handling) and replace ad hoc `fetch` calls | audit §6 | P1 | Phase 1B |
+| 6.1 [x] | ✅ Extract a centralized API client (`src/api/client.js`: `VITE_API_BASE_URL`, JWT auth, `ApiError` normalization, deduplicated HTTP 401 session-expiry handling, JSON/FormData/Blob/SSE streaming) and replace all 46 ad hoc backend `fetch` calls across `src/` (`tests/apiClient.test.js`, `docs/PHASE_6_1_IMPLEMENTATION_REPORT.md`, `npm test`: 349 passed / 0 failed) | audit §6 | P1 | Phase 1B |
 | 6.2 [ ] | Split `App.jsx`: move components to files, introduce hooks/Context; no behaviour change; add component tests first | FE-01 | P2 | 6.1, tests |
 | 6.3 [ ] | Replace mini-markdown with a sanitised markdown renderer (lists, tables, links, inline code, LaTeX/code highlighting); block/proxy remote images | FE-02, SEC-16 | P2 | – |
 | 6.4 [ ] | Chat improvements: streaming rendering, real Stop (`AbortController`), regenerate, edit-and-resend, copy, per-message provider/usage badge, citations list (Phase 3) | F-03 | P1 | Phase 2.9, 3.8 |

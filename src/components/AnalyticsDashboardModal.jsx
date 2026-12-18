@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { api } from '../api/client';
 import './AnalyticsDashboardModal.css';
 import { TrashIcon } from './Icons';
 
@@ -14,18 +15,13 @@ export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
   const fetchAnalytics = useCallback(async () => {
     try {
       setError(null);
-      const headers = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch(`/api/analytics/overview?timeRange=${timeRange}`, { headers });
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.error || `HTTP ${res.status} ${res.statusText}`);
-      }
-      const json = await res.json();
-      if (json.success && json.data) {
+      const json = await api.get(`/api/analytics/overview?timeRange=${encodeURIComponent(timeRange)}`, {
+        token: token || undefined
+      });
+      if (json?.success && json?.data) {
         setData(json.data);
       } else {
-        throw new Error(json.error || 'Failed to parse analytics payload');
+        throw new Error(json?.error || 'Failed to parse analytics payload');
       }
     } catch (err) {
       console.error('Failed to fetch analytics data:', err);
@@ -56,20 +52,13 @@ export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
 
   const handleExport = async (format = 'json') => {
     try {
-      const headers = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
       const urlPath = `/api/analytics/export?format=${encodeURIComponent(format)}&timeRange=${encodeURIComponent(timeRange)}&timezone=${encodeURIComponent(tz)}`;
-      const res = await fetch(urlPath, { headers });
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.error || `HTTP ${res.status}`);
-      }
-      const blob = await res.blob();
+      const { blob, filename } = await api.blob(urlPath, { token: token || undefined });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `chatbot-analytics-report-${Date.now()}.${format === 'csv' ? 'csv' : 'json'}`;
+      link.download = filename || `chatbot-analytics-report-${Date.now()}.${format === 'csv' ? 'csv' : 'json'}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -84,14 +73,8 @@ export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
       return;
     }
     try {
-      const headers = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('/api/analytics/reset', { method: 'POST', headers });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || `HTTP ${res.status}`);
-      }
-      if (json.success) {
+      const json = await api.post('/api/analytics/reset', undefined, { token: token || undefined });
+      if (json?.success) {
         setResetMessage('Analytics metrics reset successfully!');
         setTimeout(() => setResetMessage(null), 4000);
         fetchAnalytics();

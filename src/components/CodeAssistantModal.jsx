@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { api } from '../api/client';
 import './CodeAssistantModal.css';
 import { ZapIcon, BrainIcon, BugIcon, SparklesIcon, AnalyticsIcon } from './Icons';
 
@@ -82,10 +83,7 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
   useEffect(() => {
     if (!isOpen || !token) return;
     let active = true;
-    fetch('/api/code-execution/languages', {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-      .then((res) => (res.ok ? res.json() : null))
+    api.get('/api/code-execution/languages', { token })
       .then((data) => {
         if (active && data) setSandboxInfo(data);
       })
@@ -110,22 +108,14 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
     const controller = new AbortController();
     execAbortRef.current = controller;
     try {
-      const res = await fetch('/api/code-execution/run', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({ language, code, stdin }),
-        signal: controller.signal
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `Execution failed (${res.status}).`);
-      }
-      setExecutionResult(data.execution || null);
+      const data = await api.post(
+        '/api/code-execution/run',
+        { language, code, stdin },
+        { token, signal: controller.signal }
+      );
+      setExecutionResult(data?.execution || null);
     } catch (err) {
-      if (err?.name === 'AbortError') {
+      if (err?.name === 'AbortError' || err?.isAborted) {
         setExecutionError('Execution stopped by user.');
       } else {
         setExecutionError(err?.message || 'Sandbox execution failed.');
@@ -161,25 +151,16 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
     setActiveTab(mode);
 
     try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      const response = await fetch('/api/chat/code-assistant', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
+      const data = await api.post(
+        '/api/chat/code-assistant',
+        {
           code: code,
           language: language,
           mode: mode,
           model: selectedModel
-        })
-      });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.error || 'Failed to analyze code.');
-      }
-
-      const data = await response.json();
+        },
+        { token: token || undefined }
+      );
       setAnalysisResult(data.analysis);
       setIsOfflineAnalysis(Boolean(data.isOffline));
     } catch (err) {

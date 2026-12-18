@@ -5,24 +5,30 @@
  * pure helpers for provider/model filtering, selection validation, and request payload building.
  */
 
+import { api } from '../api/client.js';
+
 export async function fetchModelsCatalog({
   url = '/api/models',
-  fetchImpl = globalThis.fetch,
+  fetchImpl = undefined,
   signal = null
 } = {}) {
-  const res = await fetchImpl(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    signal
-  });
-
-  if (!res.ok) {
-    const err = new Error(`Failed to load models (HTTP ${res.status}).`);
-    err.status = res.status;
+  let data;
+  try {
+    data = await api.get(url, {
+      auth: false,
+      headers: { Accept: 'application/json' },
+      signal,
+      ...(fetchImpl ? { fetchImpl } : {})
+    });
+  } catch (err) {
+    if (err?.status > 0 && !/HTTP \d+/.test(err.message || '')) {
+      const wrapped = new Error(`Failed to load models (HTTP ${err.status}).`);
+      wrapped.status = err.status;
+      wrapped.code = err.code;
+      throw wrapped;
+    }
     throw err;
   }
-
-  const data = await res.json();
   if (!data || !Array.isArray(data.providers)) {
     throw new Error('Received an unexpected response from the models endpoint.');
   }

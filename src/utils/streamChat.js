@@ -1,5 +1,7 @@
+import { api } from '../api/client.js';
+
 /**
- * Frontend SSE Chat Streaming Client & Message State Helpers (Phase 2.9).
+ * Frontend SSE Chat Streaming Client & Message State Helpers (Phase 2.9 + Phase 6.1).
  *
  * Streams incremental chunks from POST /api/chat/generate/stream via Fetch + ReadableStream,
  * supports genuine AbortController cancellation, and transparently falls back to
@@ -224,7 +226,7 @@ export async function streamChatResponse({
   body = {},
   signal = null,
   enableStreaming = true,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = undefined,
   onStart = null,
   onProgress = null,
   onResearch = null,
@@ -241,20 +243,12 @@ export async function streamChatResponse({
   let streamErrorPayload = null;
 
   const runNonStreamingFallback = async () => {
-    const res = await fetchImpl(fallbackUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-      signal
+    const data = await api.post(fallbackUrl, body, {
+      headers,
+      signal,
+      ...(fetchImpl ? { fetchImpl } : {})
     });
 
-    if (!res.ok) {
-      const err = new Error(`HTTP ${res.status}`);
-      err.status = res.status;
-      throw err;
-    }
-
-    const data = await res.json();
     const responseText = typeof data?.response === 'string' ? data.response : '';
     const finalPayload = {
       ...data,
@@ -273,43 +267,36 @@ export async function streamChatResponse({
 
   let res;
   try {
-    res = await fetchImpl(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-        ...headers
-      },
-      body: JSON.stringify(body),
-      signal
+    res = await api.stream(url, body, {
+      headers,
+      signal,
+      ...(fetchImpl ? { fetchImpl } : {})
     });
   } catch (err) {
-    if (signal?.aborted || err?.name === 'AbortError') {
+    if (signal?.aborted || err?.name === 'AbortError' || err?.isAborted) {
       const abortErr = new Error('Generation stopped by user.');
       abortErr.name = 'AbortError';
       abortErr.aborted = true;
       abortErr.partialText = accumulatedText;
       throw abortErr;
     }
-    // Network error before any stream started -> try non-streaming fallback
-    return runNonStreamingFallback();
+    // If streaming endpoint is unavailable/unsupported before any chunks arrive, fall back cleanly
+    if (err?.status === 404 || err?.status === 405 || err?.status === 501 || err?.isNetworkError) {
+      if (!signal?.aborted && !receivedAnyToken) {
+        return runNonStreamingFallback();
+      }
+    }
+    throw err;
   }
 
-  // If streaming endpoint is unavailable/unsupported before any chunks arrive, fall back cleanly
   const contentType = (res.headers?.get?.('content-type') || '').toLowerCase();
   const isSSE = contentType.includes('text/event-stream');
   const hasReadableBody = Boolean(res.body && typeof res.body.getReader === 'function');
 
-  if ((!res.ok && (res.status === 404 || res.status === 405 || res.status === 501)) || (res.ok && (!isSSE || !hasReadableBody))) {
+  if (!isSSE || !hasReadableBody) {
     if (!signal?.aborted && !receivedAnyToken) {
       return runNonStreamingFallback();
     }
-  }
-
-  if (!res.ok) {
-    const err = new Error(`Streaming endpoint returned HTTP ${res.status}`);
-    err.status = res.status;
-    throw err;
   }
 
   const reader = res.body.getReader();

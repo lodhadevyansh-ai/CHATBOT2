@@ -448,7 +448,7 @@ export function generateAIResponse(
           }))
         : Promise.resolve({ memories: [], scored: [], fallbackUsed: false, fallbackReason: 'guest' }),
       Array.isArray(attachments) && attachments.length > 0
-        ? Promise.all(attachments.map(att => parseAttachment(att)))
+        ? Promise.all(attachments.map(att => parseAttachment(att, { userId })))
         : Promise.resolve([]),
       userId && prompt && typeof ragRetrievalFn === 'function'
         ? ragRetrievalFn({
@@ -548,10 +548,29 @@ export function generateAIResponse(
       };
     }
 
+    // Check for document extraction failures — never let the LLM fabricate content for an unreadable PDF
+    const failedDocAttachments = parsedAttachments.filter(a => !a.isImage && a.error && !a.text);
+    const MAX_BOUNDED_DOC_CHARS = 24000;
+    const boundDocumentText = (rawText) => {
+      const text = String(rawText || '').trim();
+      if (text.length <= MAX_BOUNDED_DOC_CHARS) return text;
+      const headLen = Math.floor(MAX_BOUNDED_DOC_CHARS * 0.45);
+      const midLen = Math.floor(MAX_BOUNDED_DOC_CHARS * 0.3);
+      const tailLen = Math.floor(MAX_BOUNDED_DOC_CHARS * 0.2);
+      const midStart = Math.max(headLen, Math.floor((text.length - midLen) / 2));
+      return [
+        text.slice(0, headLen),
+        `\n\n[... middle excerpt from document (${text.length} total chars) ...]\n\n`,
+        text.slice(midStart, midStart + midLen),
+        `\n\n[... final section excerpt ...]\n\n`,
+        text.slice(text.length - tailLen)
+      ].join('');
+    };
+
     // Prepare structured document parts & image parts for contextBuilder
     const documents = parsedAttachments
       .filter(a => !a.isImage && a.text)
-      .map(a => ({ name: a.name || 'Attachment', text: a.text }));
+      .map(a => ({ name: a.name || 'Attachment', text: boundDocumentText(a.text) }));
 
     const imageParts = parsedAttachments
       .filter(a => a.isImage && a.base64Data)
@@ -561,6 +580,24 @@ export function generateAIResponse(
           data: img.base64Data
         }
       }));
+
+    if (failedDocAttachments.length > 0 && documents.length === 0 && imageParts.length === 0) {
+      const firstErr = failedDocAttachments[0];
+      const err = new Error(firstErr.error || 'Failed to extract text from the attached document.');
+      err.code = firstErr.errorCode || 'PDF_EXTRACTION_FAILED';
+      err.status = firstErr.status || 422;
+      throw err;
+    }
+
+    const effectiveProfileInstructions =
+      documents.length > 0
+        ? [
+            profileInstructions,
+            'When answering or summarizing the attached document(s), base your response strictly on the provided document content. Cover main topics, important concepts, key points, definitions, technical details/formulas where present, and conclusions, referencing [Page N] markers when available. Never fabricate content not present in the document.'
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+        : profileInstructions;
 
     let aiResult = null;
     let responseSource = 'Unknown';
@@ -623,7 +660,7 @@ export function generateAIResponse(
             citationRegistry,
             images: imageParts,
             memories: userMemories,
-            profileInstructions,
+            profileInstructions: effectiveProfileInstructions,
             languageInstruction: langInstruction,
             searchContext: weatherContext,
             isSearchGrounded: true,
@@ -665,7 +702,7 @@ export function generateAIResponse(
             citationRegistry,
             images: imageParts,
             memories: userMemories,
-            profileInstructions,
+            profileInstructions: effectiveProfileInstructions,
             languageInstruction: langInstruction,
             isSearchGrounded: true,
             requiresSearch: true,

@@ -1,5 +1,6 @@
 import { createRequire } from 'module';
 import path from 'path';
+import { ocrService } from './ocrService.js';
 const require = createRequire(import.meta.url);
 
 let pdfParseModule;
@@ -579,26 +580,65 @@ async function extractPdfText(buffer) {
 }
 
 /**
+ * Normalizes an attachment filename while preserving spaces and normal characters,
+ * stripping directory traversal, and collapsing accidental duplicate extensions
+ * (e.g. "SP NOTES.pdf.pdf" or "SP NOTES.pdfPDF" -> "SP NOTES.pdf").
+ */
+export function normalizeAttachmentFilename(rawName, mimeType = '') {
+  const base = path.basename(String(rawName || 'file')).trim().replace(/\s+/g, ' ');
+  if (!base) return mimeType === 'application/pdf' ? 'document.pdf' : 'file';
+
+  // Collapse duplicate ".pdfPDF", ".pdf.pdf", ".docxDOCX", etc.
+  let clean = base
+    .replace(/(\.pdf)(?:\.?pdf)+$/i, '$1')
+    .replace(/(\.docx)(?:\.?docx)+$/i, '$1')
+    .replace(/(\.txt)(?:\.?txt)+$/i, '$1')
+    .replace(/(\.md)(?:\.?md)+$/i, '$1');
+
+  if (mimeType === 'application/pdf' && !/\.pdf$/i.test(clean)) {
+    clean = `${clean}.pdf`;
+  }
+  return clean.slice(0, 200);
+}
+
+/**
  * Parses an attached file payload (containing base64 data) and returns extracted text or image metadata.
  * @param {Object} attachment - { name, mimeType, data }
- * @returns {Promise<{ name: string, mimeType: string, isImage: boolean, text?: string, base64Data?: string, error?: string }>}
+ * @param {Object} [options] - Optional DI hooks ({ pdfExtractor, ocrSvc, userId })
+ * @returns {Promise<{ name: string, mimeType: string, isImage: boolean, text?: string, pages?: Array, pageCount?: number, base64Data?: string, error?: string, errorCode?: string, status?: number }>}
  */
-export async function parseAttachment(attachment) {
+export async function parseAttachment(attachment, options = {}) {
   if (!attachment) {
-    return { name: 'Unknown', mimeType: '', isImage: false, error: 'No attachment provided' };
+    return { name: 'Unknown', mimeType: '', isImage: false, error: 'No attachment provided', errorCode: 'EMPTY_ATTACHMENT', status: 400 };
   }
 
-  const name = attachment.name || 'file';
-  const mimeType = attachment.mimeType || attachment.type || '';
+  const rawMime = attachment.mimeType || attachment.type || '';
+  const name = normalizeAttachmentFilename(attachment.name || 'file', rawMime);
+  const mimeType = rawMime;
   const data = attachment.data;
 
   if (!data) {
-    return { name, mimeType, isImage: false, error: 'Empty file data' };
+    return { name, mimeType, isImage: false, error: 'Empty file data', errorCode: 'EMPTY_FILE', status: 400 };
   }
 
   // Convert base64 data to Buffer
   const base64Data = typeof data === 'string' && data.includes(',') ? data.split(',')[1] : data;
   const buffer = Buffer.isBuffer(data) ? data : Buffer.from(base64Data, 'base64');
+
+  if (buffer.length === 0) {
+    return { name, mimeType, isImage: false, error: `File "${name}" is empty.`, errorCode: 'EMPTY_FILE', status: 400 };
+  }
+
+  if (buffer.length > DOCUMENT_UPLOAD_LIMITS.maxBytes) {
+    return {
+      name,
+      mimeType,
+      isImage: false,
+      error: `File "${name}" exceeds the maximum allowed size (${Math.round(DOCUMENT_UPLOAD_LIMITS.maxBytes / (1024 * 1024))} MB).`,
+      errorCode: 'FILE_TOO_LARGE',
+      status: 413
+    };
+  }
 
   // Check if image
   if ((mimeType && mimeType.startsWith('image/')) || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(name)) {
@@ -612,21 +652,132 @@ export async function parseAttachment(attachment) {
 
   // PDF Document
   if ((mimeType && mimeType.includes('pdf')) || name.toLowerCase().endsWith('.pdf')) {
-    try {
-      const extractedText = await extractPdfText(buffer);
+    if (!hasPdfMagicBytes(buffer)) {
       return {
         name,
         mimeType: 'application/pdf',
         isImage: false,
-        text: extractedText && extractedText.trim() ? extractedText.trim() : 'No extractable text found in PDF.'
+        text: '',
+        error: `File "${name}" is not a valid PDF document (invalid PDF header signature).`,
+        errorCode: 'INVALID_PDF',
+        status: 422
+      };
+    }
+
+    try {
+      const pdfPages = options.pdfExtractor
+        ? await options.pdfExtractor(buffer)
+        : await extractPdfPages(buffer).catch(async (pagesErr) => {
+            if (/password|encrypt/i.test(pagesErr?.message || '')) {
+              throw pagesErr;
+            }
+            const fallbackText = await extractPdfText(buffer);
+            return fallbackText ? [{ page: 1, text: fallbackText }] : [];
+          });
+
+      let pages = Array.isArray(pdfPages) ? pdfPages : [];
+      const pageCount = pages.length || 1;
+      const nonEmptyPages = pages.filter((p) => String(p?.text || '').trim().length > 0);
+
+      // Scanned PDF with no selectable text -> attempt Phase 5 local OCR if enabled & available
+      if (nonEmptyPages.length === 0) {
+        const activeOcr = options.ocrSvc !== undefined ? options.ocrSvc : ocrService;
+        if (activeOcr) {
+          const avail = await activeOcr.checkAvailability().catch(() => ({ enabled: false, available: false }));
+          if (avail.enabled && avail.available) {
+            try {
+              const targetPages = Array.from({ length: Math.min(pageCount, 10) }, (_, i) => i + 1);
+              const ocrRes = await activeOcr.runPdfOcrForPages({
+                pdfBuffer: buffer,
+                pagesToOcr: targetPages,
+                userId: options.userId || null
+              });
+              pages = activeOcr.mergeExtractedAndOcrPages(
+                targetPages.map((p) => ({ page: p, text: '' })),
+                ocrRes.pageTextMap
+              );
+            } catch (ocrErr) {
+              return {
+                name,
+                mimeType: 'application/pdf',
+                isImage: false,
+                text: '',
+                pageCount,
+                error: `PDF "${name}" appears to be scanned and OCR failed: ${ocrErr?.message || 'OCR error.'}`,
+                errorCode: ocrErr?.code || 'OCR_FAILED',
+                status: 422
+              };
+            }
+          } else {
+            return {
+              name,
+              mimeType: 'application/pdf',
+              isImage: false,
+              text: '',
+              pageCount,
+              error: `PDF "${name}" contains no selectable text (likely scanned or image-only), and OCR is currently disabled or unavailable.`,
+              errorCode: 'EMPTY_PDF',
+              status: 422
+            };
+          }
+        } else {
+          return {
+            name,
+            mimeType: 'application/pdf',
+            isImage: false,
+            text: '',
+            pageCount,
+            error: `PDF "${name}" contains no extractable text.`,
+            errorCode: 'EMPTY_PDF',
+            status: 422
+          };
+        }
+      }
+
+      const finalPages = pages
+        .filter((p) => String(p?.text || '').trim().length > 0)
+        .sort((a, b) => (a.page || 0) - (b.page || 0));
+
+      if (finalPages.length === 0) {
+        return {
+          name,
+          mimeType: 'application/pdf',
+          isImage: false,
+          text: '',
+          pageCount,
+          error: `PDF "${name}" contains no extractable text.`,
+          errorCode: 'EMPTY_PDF',
+          status: 422
+        };
+      }
+
+      const formattedText = finalPages
+        .map((p) => (p.page ? `[Page ${p.page}]\n${String(p.text).trim()}` : String(p.text).trim()))
+        .join('\n\n')
+        .slice(0, DOCUMENT_UPLOAD_LIMITS.maxExtractedChars);
+
+      return {
+        name,
+        mimeType: 'application/pdf',
+        isImage: false,
+        pages: finalPages,
+        pageCount,
+        text: formattedText
       };
     } catch (err) {
-      console.error(`Error parsing PDF "${name}":`, err.message);
+      const msg = String(err?.message || 'Unknown PDF parsing error');
+      const isEncrypted = /password|encrypt/i.test(msg);
+      console.error(`Error parsing PDF "${name}":`, msg);
       return {
         name,
         mimeType: 'application/pdf',
         isImage: false,
-        text: `[Error extracting text from PDF file "${name}": ${err.message}]`
+        text: '',
+        error: isEncrypted
+          ? `PDF "${name}" is password-protected or encrypted and cannot be read.`
+          : `Failed to extract text from PDF "${name}". The file may be corrupted or unsupported.`,
+        errorCode: isEncrypted ? 'ENCRYPTED_PDF' : 'PDF_EXTRACTION_FAILED',
+        status: 422
       };
     }
   }

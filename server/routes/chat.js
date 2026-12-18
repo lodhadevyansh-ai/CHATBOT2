@@ -644,12 +644,30 @@ router.post(
       });
     } catch (err) {
       const userRoom = !req.isGuest && req.user?.id ? getUserRoom(req.user.id) : null;
+      const safeCodes = new Set([
+        'INVALID_PDF',
+        'ENCRYPTED_PDF',
+        'EMPTY_PDF',
+        'EMPTY_FILE',
+        'FILE_TOO_LARGE',
+        'OCR_FAILED',
+        'OCR_UNAVAILABLE',
+        'PDF_EXTRACTION_FAILED',
+        'UNSUPPORTED_FILE_TYPE',
+        'RATE_LIMIT',
+        'RATE_LIMITED'
+      ]);
+      const isSafeUserErr = Boolean(err?.code && safeCodes.has(err.code));
+      const statusCode = isSafeUserErr && Number.isInteger(err?.status) ? err.status : 500;
+      const safeMessage = isSafeUserErr && typeof err?.message === 'string' && err.message.trim()
+        ? err.message.trim().slice(0, 300)
+        : 'Failed to generate AI response.';
       if (io && userRoom) {
         io.to(userRoom).emit('bot_typing_stop');
-        io.to(userRoom).emit('ai_error', { error: 'Failed to generate AI response.' });
+        io.to(userRoom).emit('ai_error', { error: safeMessage, code: err?.code || 'GENERATION_ERROR' });
       }
-      console.error('Error generating AI response:', err.message);
-      res.status(500).json({ error: 'Failed to generate AI response.' });
+      console.error('Error generating AI response:', err?.code || err?.message);
+      res.status(statusCode).json({ error: safeMessage, code: err?.code || 'GENERATION_ERROR' });
     }
   }
 );
@@ -1022,10 +1040,29 @@ router.post(
       }
 
       if (!wasAborted) {
+        const safeCodes = new Set([
+          'INVALID_PDF',
+          'ENCRYPTED_PDF',
+          'EMPTY_PDF',
+          'EMPTY_FILE',
+          'FILE_TOO_LARGE',
+          'OCR_FAILED',
+          'OCR_UNAVAILABLE',
+          'PDF_EXTRACTION_FAILED',
+          'UNSUPPORTED_FILE_TYPE',
+          'RATE_LIMIT',
+          'RATE_LIMITED'
+        ]);
+        const isSafeUserErr = Boolean(err?.code && safeCodes.has(err.code));
+        const safeStreamMsg = isPersistenceErr
+          ? 'Failed to persist chat messages.'
+          : isSafeUserErr && typeof err?.message === 'string' && err.message.trim()
+            ? err.message.trim().slice(0, 300)
+            : 'Failed to stream AI response.';
         console.error('Error streaming AI response:', err?.code || 'STREAM_ERROR');
         sendEvent('error', {
           generationId,
-          error: isPersistenceErr ? 'Failed to persist chat messages.' : 'Failed to stream AI response.',
+          error: safeStreamMsg,
           code: err?.code || 'STREAM_ERROR',
           partial: streamedText.length > 0
         });
