@@ -1,5 +1,7 @@
+import { api } from '../api/client.js';
+
 /**
- * Phase 5 (Stage 5): Pure Voice Recognition & Push-to-Talk State Helpers
+ * Phase 5 (Stage 5) & Phase 6.1: Pure Voice Recognition, Push-to-Talk & Server Speech Helpers
  *
  * Eliminates duplicate final transcript insertion, separates interim vs final
  * transcripts cleanly, prevents concurrent sessions, and tracks explicit recording states.
@@ -159,16 +161,13 @@ export function resolveSpeechMode({ preferredProvider = 'browser', serverStatus 
   };
 }
 
-export async function fetchVoiceStatus({ token, fetchImpl = fetch } = {}) {
+export async function fetchVoiceStatus({ token, fetchImpl = undefined } = {}) {
   if (!token) return null;
-  const res = await fetchImpl('/api/voice/status', {
-    headers: { Authorization: `Bearer ${token}` }
+  const data = await api.get('/api/voice/status', {
+    token,
+    ...(fetchImpl ? { fetchImpl } : {})
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `Failed to fetch voice status (${res.status})`);
-  }
-  return data.voice || null;
+  return data?.voice || null;
 }
 
 export async function transcribeAudioRequest({
@@ -177,7 +176,7 @@ export async function transcribeAudioRequest({
   filename = 'recording.webm',
   language = '',
   signal,
-  fetchImpl = fetch
+  fetchImpl = undefined
 } = {}) {
   if (!token) throw new Error('Sign in to use server-side speech transcription.');
   if (!audioBlob) throw new Error('Audio recording or file is required.');
@@ -185,17 +184,11 @@ export async function transcribeAudioRequest({
   form.append('audio', audioBlob, filename);
   if (language) form.append('language', language);
 
-  const res = await fetchImpl('/api/voice/transcribe', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: form,
-    signal
+  return api.post('/api/voice/transcribe', form, {
+    token,
+    signal,
+    ...(fetchImpl ? { fetchImpl } : {})
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `Transcription failed (${res.status})`);
-  }
-  return data;
 }
 
 export async function synthesizeSpeechRequest({
@@ -205,27 +198,20 @@ export async function synthesizeSpeechRequest({
   format = 'mp3',
   speed = 1,
   signal,
-  fetchImpl = fetch
+  fetchImpl = undefined
 } = {}) {
   if (!token) throw new Error('Sign in to use server-side text-to-speech.');
-  const res = await fetchImpl('/api/voice/synthesize', {
+  const { blob, headers } = await api.blob('/api/voice/synthesize', {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({ text, voice, format, speed }),
-    signal
+    body: { text, voice, format, speed },
+    token,
+    signal,
+    ...(fetchImpl ? { fetchImpl } : {})
   });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Speech synthesis failed (${res.status})`);
-  }
-  const blob = await res.blob();
   return {
     blob,
-    provider: res.headers.get('X-Speech-Provider') || 'openai',
-    model: res.headers.get('X-Speech-Model') || 'tts-1',
-    voice: res.headers.get('X-Speech-Voice') || voice
+    provider: headers?.get?.('X-Speech-Provider') || 'openai',
+    model: headers?.get?.('X-Speech-Model') || 'tts-1',
+    voice: headers?.get?.('X-Speech-Voice') || voice
   };
 }

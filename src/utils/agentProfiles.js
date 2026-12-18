@@ -52,15 +52,15 @@ export function getAgentProfileBadge(profileId, profiles = DEFAULT_AGENT_PROFILE
   };
 }
 
-export async function fetchAgentProfiles({ token = null, signal = null, fetchImpl = globalThis.fetch } = {}) {
-  const headers = {};
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
+import { api } from '../api/client.js';
+
+export async function fetchAgentProfiles({ token = null, signal = null, fetchImpl = undefined } = {}) {
   try {
-    const res = await fetchImpl('/api/chat/profiles', { headers, signal });
-    if (!res.ok) return DEFAULT_AGENT_PROFILES;
-    const data = await res.json();
+    const data = await api.get('/api/chat/profiles', {
+      token: token || undefined,
+      signal,
+      ...(fetchImpl ? { fetchImpl } : {})
+    });
     if (Array.isArray(data?.profiles) && data.profiles.length > 0) {
       return data.profiles;
     }

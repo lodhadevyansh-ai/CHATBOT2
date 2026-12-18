@@ -106,8 +106,8 @@
       "search": false,
       "searchGrounding": false,
       "longContext": false,
-      "tools": true,
-      "streaming": true
+      "tools": false,
+      "streaming": false
     }
   }
 }

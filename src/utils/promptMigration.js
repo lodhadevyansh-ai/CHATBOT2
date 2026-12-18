@@ -5,6 +5,8 @@
  * migration complete after server confirmation — never deletes local prompts on failure!
  */
 
+import { api } from '../api/client.js';
+
 export const PROMPT_MIGRATION_FLAG_PREFIX = 'chatbot_prompts_migrated_v1_';
 
 export async function migrateLocalPromptsOnce({
@@ -12,7 +14,7 @@ export async function migrateLocalPromptsOnce({
   token,
   storage = globalThis.localStorage,
   storageKey = 'chatbot_custom_prompts',
-  fetchImpl = globalThis.fetch
+  fetchImpl = undefined
 } = {}) {
   if (!userId || !token || !storage) {
     return { migrated: false, reason: 'unauthenticated_or_no_storage' };
@@ -59,21 +61,11 @@ export async function migrateLocalPromptsOnce({
   }
 
   try {
-    const res = await fetchImpl('/api/prompts/migrate', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ prompts: validPrompts })
-    });
-
-    if (!res.ok) {
-      // Never delete local prompts if server migration fails!
-      return { migrated: false, reason: `server_error_${res.status}` };
-    }
-
-    const data = await res.json();
+    const data = await api.post(
+      '/api/prompts/migrate',
+      { prompts: validPrompts },
+      { token, ...(fetchImpl ? { fetchImpl } : {}) }
+    );
     // Mark complete only after confirmed server persistence
     storage.setItem(flagKey, 'true');
     return {
@@ -82,7 +74,11 @@ export async function migrateLocalPromptsOnce({
       skippedDuplicates: data?.skippedDuplicates || 0,
       rejected: data?.rejected || 0
     };
-  } catch {
+  } catch (err) {
+    if (err?.status > 0) {
+      // Never delete local prompts if server migration fails!
+      return { migrated: false, reason: `server_error_${err.status}` };
+    }
     return { migrated: false, reason: 'network_error' };
   }
 }

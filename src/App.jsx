@@ -18,6 +18,7 @@ import { CitationList } from './components/CitationList'
 import { ToolCallTrace } from './components/ToolCallTrace'
 import { ResearchProgress } from './components/ResearchProgress'
 import { ToolConfirmationCard } from './components/ToolConfirmationCard'
+import { api } from './api/client'
 import { socketManager } from './socket'
 import {
   applyExecutionProgressToMessages,
@@ -196,10 +197,24 @@ function ChatInput({
     return 'text';
   };
 
+  const normalizeDisplayFilename = (rawName, mimeType = '') => {
+    const clean = String(rawName || 'file')
+      .trim()
+      .replace(/(\.pdf)(?:\.?pdf)+$/i, '$1')
+      .replace(/(\.docx)(?:\.?docx)+$/i, '$1')
+      .replace(/(\.txt)(?:\.?txt)+$/i, '$1')
+      .replace(/(\.md)(?:\.?md)+$/i, '$1');
+    if (mimeType === 'application/pdf' && !/\.pdf$/i.test(clean)) {
+      return `${clean}.pdf`;
+    }
+    return clean;
+  };
+
   const processFiles = (files) => {
+    const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // Matches backend 10 MB limit
     files.forEach((file) => {
-      if (file.size > 200 * 1024 * 1024) {
-        alert(`File "${file.name}" exceeds 200MB size limit.`);
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        alert(`File "${file.name}" exceeds the 10 MB size limit.`);
         return;
       }
 
@@ -208,14 +223,16 @@ function ChatInput({
         const base64Data = event.target.result;
         const cat = getFileCategory(file.name, file.type);
         const isImage = cat === 'image';
+        const normalizedMime = file.type || (cat === 'pdf' ? 'application/pdf' : 'application/octet-stream');
+        const normalizedName = normalizeDisplayFilename(file.name, normalizedMime);
 
         setAttachments((prev) => [
           ...prev,
           {
             id: generateId(),
-            name: file.name,
+            name: normalizedName,
             size: file.size,
-            mimeType: file.type || 'application/octet-stream',
+            mimeType: normalizedMime,
             type: cat,
             data: base64Data,
             isImage: isImage
@@ -754,8 +771,16 @@ function FileBadge({ attachment }) {
         <div className="attached-doc-wrapper">
           <span className="doc-icon font-emoji">{getIcon()}</span>
           <div className="doc-meta">
-            <span className="doc-name">{attachment.name}</span>
-            <span className="doc-badge-type">{attachment.type ? attachment.type.toUpperCase() : 'FILE'}</span>
+            <span className="doc-name">
+              {String(attachment.name || 'Document').replace(/(\.pdf)(?:\.?pdf)+$/i, '$1')}
+            </span>
+            {typeof attachment.size === 'number' && attachment.size > 0 && (
+              <span className="doc-badge-type">
+                {attachment.size >= 1024 * 1024
+                  ? `${(attachment.size / (1024 * 1024)).toFixed(1)} MB`
+                  : `${Math.max(1, Math.round(attachment.size / 1024))} KB`}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -1281,15 +1306,12 @@ function App() {
 
     try {
       setTranslatingMsgId(msgId);
-      const headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('/api/chat/translate', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ text: textContent, targetLanguage: chosenTarget })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.translatedText) {
+      const data = await api.post(
+        '/api/chat/translate',
+        { text: textContent, targetLanguage: chosenTarget },
+        { token: token || undefined }
+      );
+      if (data?.translatedText) {
         // Store translation separately — NEVER overwrite original message content
         setTranslatedMessagesMap((prev) => ({
           ...prev,
@@ -1305,17 +1327,20 @@ function App() {
           [msgId]: {
             text: '',
             targetLanguage: chosenTarget,
-            error: data?.error || (res.status === 401 ? 'Please log in to translate messages.' : 'Translation failed. Please try again.')
+            error: 'Translation failed. Please try again.'
           }
         }));
       }
-    } catch {
+    } catch (err) {
       setTranslatedMessagesMap((prev) => ({
         ...prev,
         [msgId]: {
           text: '',
           targetLanguage: chosenTarget,
-          error: 'Network error while translating message.'
+          error:
+            err?.status === 401
+              ? 'Please log in to translate messages.'
+              : err?.message || 'Network error while translating message.'
         }
       }));
     } finally {
@@ -1334,19 +1359,18 @@ function App() {
     const targetLimit = limitOverride ?? memoryPagination.limit ?? 10;
     setIsLoadingMemories(true);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const res = await fetch(`/api/chat/memory?page=${encodeURIComponent(targetPage)}&limit=${encodeURIComponent(targetLimit)}`, { headers });
-      if (res.ok) {
-        const data = await res.json();
-        setMemories(data.memories || []);
-        if (data.pagination) {
-          setMemoryPagination(data.pagination);
-        }
-        if (Array.isArray(data.pendingMemories)) {
-          setPendingMemories(data.pendingMemories);
-        }
-        setMongoStatus(data.mongoStatus || {});
+      const data = await api.get(
+        `/api/chat/memory?page=${encodeURIComponent(targetPage)}&limit=${encodeURIComponent(targetLimit)}`,
+        { token }
+      );
+      setMemories(data?.memories || []);
+      if (data?.pagination) {
+        setMemoryPagination(data.pagination);
       }
+      if (Array.isArray(data?.pendingMemories)) {
+        setPendingMemories(data.pendingMemories);
+      }
+      setMongoStatus(data?.mongoStatus || {});
     } catch (err) {
       console.warn('Failed to fetch memories:', err);
     } finally {
@@ -1357,23 +1381,15 @@ function App() {
   const handleEditMemory = async (memoryId, updates) => {
     if (!token || !memoryId) return { ok: false, error: 'Authentication required.' };
     try {
-      const res = await fetch(`/api/chat/memory/${encodeURIComponent(memoryId)}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify(updates)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.memory) {
+      const data = await api.patch(`/api/chat/memory/${encodeURIComponent(memoryId)}`, updates, { token });
+      if (data?.memory) {
         // Update edited memory in-place without resetting current pagination page
         setMemories((prev) => prev.map((m) => (m.id === memoryId ? data.memory : m)));
         return { ok: true, memory: data.memory };
       }
-      return { ok: false, error: data?.error || 'Failed to update memory.' };
-    } catch {
-      return { ok: false, error: 'Network error while updating memory.' };
+      return { ok: false, error: 'Failed to update memory.' };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Network error while updating memory.' };
     }
   };
 
@@ -1382,19 +1398,11 @@ function App() {
     setConfirmingMemoryId(candidateId);
     setPendingMemoryError(null);
     try {
-      const res = await fetch(`/api/chat/memory/pending/${encodeURIComponent(candidateId)}/confirm`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setPendingMemories(Array.isArray(data.pendingMemories) ? data.pendingMemories : []);
-        fetchMemories();
-      } else {
-        setPendingMemoryError('Could not confirm memory. Please try again.');
-      }
-    } catch {
-      setPendingMemoryError('Network error while confirming memory.');
+      const data = await api.post(`/api/chat/memory/pending/${encodeURIComponent(candidateId)}/confirm`, undefined, { token });
+      setPendingMemories(Array.isArray(data?.pendingMemories) ? data.pendingMemories : []);
+      fetchMemories();
+    } catch (err) {
+      setPendingMemoryError(err?.message || 'Could not confirm memory. Please try again.');
     } finally {
       setConfirmingMemoryId(null);
     }
@@ -1405,18 +1413,10 @@ function App() {
     setConfirmingMemoryId(candidateId);
     setPendingMemoryError(null);
     try {
-      const res = await fetch(`/api/chat/memory/pending/${encodeURIComponent(candidateId)}/reject`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setPendingMemories(Array.isArray(data.pendingMemories) ? data.pendingMemories : []);
-      } else {
-        setPendingMemoryError('Could not dismiss memory suggestion.');
-      }
-    } catch {
-      setPendingMemoryError('Network error while dismissing memory suggestion.');
+      const data = await api.post(`/api/chat/memory/pending/${encodeURIComponent(candidateId)}/reject`, undefined, { token });
+      setPendingMemories(Array.isArray(data?.pendingMemories) ? data.pendingMemories : []);
+    } catch (err) {
+      setPendingMemoryError(err?.message || 'Could not dismiss memory suggestion.');
     } finally {
       setConfirmingMemoryId(null);
     }
@@ -1429,16 +1429,8 @@ function App() {
 
   const handleAddMemory = async ({ key, value, category }) => {
     try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('/api/chat/memory', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ key, value, category })
-      });
-      if (res.ok) {
-        fetchMemories();
-      }
+      await api.post('/api/chat/memory', { key, value, category }, { token: token || undefined });
+      fetchMemories();
     } catch (err) {
       console.error('Failed to add memory:', err);
     }
@@ -1446,15 +1438,8 @@ function App() {
 
   const handleDeleteMemory = async (memoryId) => {
     try {
-      const headers = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch(`/api/chat/memory/${memoryId}`, {
-        method: 'DELETE',
-        headers
-      });
-      if (res.ok) {
-        fetchMemories();
-      }
+      await api.delete(`/api/chat/memory/${encodeURIComponent(memoryId)}`, { token: token || undefined });
+      fetchMemories();
     } catch (err) {
       console.error('Failed to delete memory:', err);
     }
@@ -1462,19 +1447,28 @@ function App() {
 
   const handleClearAllMemories = async () => {
     try {
-      const headers = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('/api/chat/memory', {
-        method: 'DELETE',
-        headers
-      });
-      if (res.ok) {
-        fetchMemories();
-      }
+      await api.delete('/api/chat/memory', { token: token || undefined });
+      fetchMemories();
     } catch (err) {
       console.error('Failed to clear memories:', err);
     }
   };
+
+  // Centralized HTTP 401 expired-session handler (Phase 6.1)
+  useEffect(() => {
+    api.setUnauthorizedHandler(() => {
+      setUser(null);
+      setToken(null);
+      setConversations([]);
+      setActiveConvId(null);
+      setAuthModalTab('login');
+      setIsAuthModalOpen(true);
+      socketManager.updateAuthToken(null);
+    });
+    return () => {
+      api.setUnauthorizedHandler(null);
+    };
+  }, []);
 
   // Setup Socket.io Event Subscriptions
   useEffect(() => {
@@ -1699,13 +1693,10 @@ function App() {
 
   const fetchConversations = async (authToken, search = '') => {
     try {
-      const res = await fetch(`/api/chat/conversations?search=${encodeURIComponent(search)}`, {
-        headers: { Authorization: `Bearer ${authToken}` }
+      const data = await api.get(`/api/chat/conversations?search=${encodeURIComponent(search)}`, {
+        token: authToken
       });
-      if (res.ok) {
-        const data = await res.json();
-        setConversations(data.conversations || []);
-      }
+      setConversations(data?.conversations || []);
     } catch (err) {
       console.error('Error fetching conversations:', err);
     }
@@ -1715,13 +1706,7 @@ function App() {
   useEffect(() => {
     const storedToken = localStorage.getItem('chatbot_token');
     if (storedToken) {
-      fetch('/api/auth/me', {
-        headers: { Authorization: `Bearer ${storedToken}` }
-      })
-        .then((res) => {
-          if (res.ok) return res.json();
-          throw new Error('Session expired');
-        })
+      api.get('/api/auth/me', { token: storedToken })
         .then((data) => {
           setUser(data.user);
           setToken(storedToken);
@@ -1744,39 +1729,36 @@ function App() {
 
   const fetchSpecificConversation = async (convId, authToken) => {
     try {
-      const res = await fetch(`/api/chat/conversations/${convId}`, {
-        headers: { Authorization: `Bearer ${authToken}` }
+      const data = await api.get(`/api/chat/conversations/${encodeURIComponent(convId)}`, {
+        token: authToken
       });
-      if (res.ok) {
-        const data = await res.json();
-        const conv = data.conversation;
-        if (conv && conv.messages) {
-          // Flatten messages for UI
-          const flattened = [];
-          conv.messages.forEach(m => {
-            flattened.push({
-              id: m.id + '-q',
-              sender: 'user',
-              message: m.question,
-              attachments: m.attachments || []
-            });
-            flattened.push({
-              id: m.id + '-a',
-              sender: 'robot',
-              message: m.answer,
-              ...(Array.isArray(m.citations) && m.citations.length > 0
-                ? { citations: m.citations }
-                : {}),
-              ...(Array.isArray(m.toolTrace) && m.toolTrace.length > 0
-                ? { toolTrace: m.toolTrace }
-                : {}),
-              ...(m.executionStatus ? { executionStatus: m.executionStatus } : {}),
-              ...(m.terminationReason ? { terminationReason: m.terminationReason } : {}),
-              ...(m.agentProfile ? { agentProfile: m.agentProfile } : {})
-            });
+      const conv = data?.conversation;
+      if (conv && conv.messages) {
+        // Flatten messages for UI
+        const flattened = [];
+        conv.messages.forEach(m => {
+          flattened.push({
+            id: m.id + '-q',
+            sender: 'user',
+            message: m.question,
+            attachments: m.attachments || []
           });
-          setChatMessages(flattened);
-        }
+          flattened.push({
+            id: m.id + '-a',
+            sender: 'robot',
+            message: m.answer,
+            ...(Array.isArray(m.citations) && m.citations.length > 0
+              ? { citations: m.citations }
+              : {}),
+            ...(Array.isArray(m.toolTrace) && m.toolTrace.length > 0
+              ? { toolTrace: m.toolTrace }
+              : {}),
+            ...(m.executionStatus ? { executionStatus: m.executionStatus } : {}),
+            ...(m.terminationReason ? { terminationReason: m.terminationReason } : {}),
+            ...(m.agentProfile ? { agentProfile: m.agentProfile } : {})
+          });
+        });
+        setChatMessages(flattened);
       }
     } catch (err) {
       console.error('Error fetching conversation details:', err);
@@ -1811,17 +1793,8 @@ function App() {
   const handleRenameConversation = async (convId, newTitle) => {
     if (!token) return;
     try {
-      const res = await fetch(`/api/chat/conversations/${convId}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ title: newTitle })
-      });
-      if (res.ok) {
-        fetchConversations(token, searchQuery);
-      }
+      await api.patch(`/api/chat/conversations/${encodeURIComponent(convId)}`, { title: newTitle }, { token });
+      fetchConversations(token, searchQuery);
     } catch (err) {
       console.error('Failed to rename conversation', err);
     }
@@ -1830,18 +1803,11 @@ function App() {
   const handleDeleteConversation = async (convId) => {
     if (!token) return;
     try {
-      const res = await fetch(`/api/chat/conversations/${convId}`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      if (res.ok) {
-        if (activeConvId === convId) {
-          handleNewChat();
-        }
-        fetchConversations(token, searchQuery);
+      await api.delete(`/api/chat/conversations/${encodeURIComponent(convId)}`, { token });
+      if (activeConvId === convId) {
+        handleNewChat();
       }
+      fetchConversations(token, searchQuery);
     } catch (err) {
       console.error('Failed to delete conversation', err);
     }
@@ -1863,15 +1829,8 @@ function App() {
     setConversations([]);
     if (token) {
       try {
-        const res = await fetch('/api/chat/conversations', {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        });
-        if (res.ok) {
-          fetchConversations(token, searchQuery);
-        }
+        await api.delete('/api/chat/conversations', { token });
+        fetchConversations(token, searchQuery);
       } catch (err) {
         console.error('Failed to clear all conversations:', err);
       }
@@ -2035,9 +1994,31 @@ function App() {
       } else {
         console.warn('AI generation stream failed:', err);
         const partialText = typeof err?.partialText === 'string' ? err.partialText : '';
+        const formatClientError = (errorObj) => {
+          const code = String(errorObj?.code || '').toUpperCase();
+          const status = errorObj?.status || 0;
+          const rawMsg = typeof errorObj?.message === 'string' ? errorObj.message.trim() : '';
+          if (status === 413 || code === 'FILE_TOO_LARGE' || code === 'PAYLOAD_TOO_LARGE') {
+            return 'The attached file is too large (maximum 10 MB). Please upload a smaller document.';
+          }
+          if (status === 429 || code === 'RATE_LIMIT' || code === 'RATE_LIMITED') {
+            return rawMsg || 'Rate limit reached. Please wait a moment and try again.';
+          }
+          if (errorObj?.isTimeout || status === 408 || code === 'TIMEOUT') {
+            return 'The request timed out while processing your document. Please try again.';
+          }
+          if (errorObj?.isNetworkError || code === 'NETWORK_ERROR') {
+            return 'Unable to reach the backend server. Please verify the server is running and try again.';
+          }
+          if (rawMsg && !rawMsg.includes('<html') && !rawMsg.includes('at ') && rawMsg.length <= 300) {
+            return rawMsg;
+          }
+          return 'Server encountered an error processing your request. Please try again or check backend server logs.';
+        };
+        const friendlyMsg = formatClientError(err);
         finalResponse = partialText
-          ? `${partialText}\n\n⚠️ Stream interrupted: ${err?.message || 'Unable to complete response.'}`
-          : '⚠️ Server encountered an error processing your request. Please try again or check backend server logs.';
+          ? `${partialText}\n\n⚠️ Stream interrupted: ${friendlyMsg}`
+          : `⚠️ ${friendlyMsg}`;
       }
     } finally {
       if (activeStreamControllerRef.current === controller) {
@@ -2081,6 +2062,7 @@ function App() {
   };
 
   const handleSendMessage = async (inputText, attachments = []) => {
+    if (isLoading || activeStreamControllerRef.current) return;
     if (!inputText.trim() && attachments.length === 0) return;
 
     handleStopSpeech();
@@ -2165,6 +2147,7 @@ function App() {
   };
 
   const handleAuthSuccess = (userData, authToken) => {
+    api.resetUnauthorizedGuard();
     setUser(userData);
     setToken(authToken);
     localStorage.setItem('chatbot_token', authToken);
@@ -2222,10 +2205,7 @@ function App() {
     const targetUserId = accountToLogout?.user?.id || user?.id;
     const targetToken = accountToLogout?.token || (user?.id === targetUserId ? token : null);
     if (targetToken) {
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${targetToken}` }
-      }).catch(() => {});
+      api.post('/api/auth/logout', undefined, { token: targetToken }).catch(() => {});
     }
     const remaining = savedAccounts.filter(acc => acc.user.id !== targetUserId);
     setSavedAccounts(remaining);

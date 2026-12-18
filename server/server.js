@@ -48,7 +48,16 @@ app.use(
     credentials: true
   })
 );
-app.use(express.json({ limit: config.jsonBodyLimit }));
+const standardJsonParser = express.json({ limit: config.jsonBodyLimit });
+const ATTACHMENT_UPLOAD_ROUTE_RE = /^\/api\/chat\/(?:generate(?:\/stream)?|conversations\/[^/]+\/messages)\/?$/i;
+
+app.use((req, res, next) => {
+  // Attachment-bearing chat routes use their own 20mb uploadBodyParser in server/routes/chat.js
+  if (req.method === 'POST' && ATTACHMENT_UPLOAD_ROUTE_RE.test(req.path)) {
+    return next();
+  }
+  return standardJsonParser(req, res, next);
+});
 app.use(express.urlencoded({ limit: config.jsonBodyLimit, extended: true }));
 
 // HTTP Server & Hardened Socket.IO Setup (Phase 1C)

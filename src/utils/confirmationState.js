@@ -46,11 +46,13 @@ export function upsertConfirmation(list = [], incoming = null) {
   return arr;
 }
 
+import { api } from '../api/client.js';
+
 export async function submitConfirmationDecision({
   approvalId,
   decision, // 'approve' | 'deny'
   token = null,
-  fetchImpl = globalThis.fetch
+  fetchImpl = undefined
 } = {}) {
   if (!approvalId || (decision !== 'approve' && decision !== 'deny')) {
     return { ok: false, error: 'Invalid confirmation decision.' };
@@ -59,44 +61,43 @@ export async function submitConfirmationDecision({
     return { ok: false, error: 'Authentication is required to respond to confirmation requests.' };
   }
   try {
-    const res = await fetchImpl(
+    const data = await api.post(
       `/api/chat/confirmations/${encodeURIComponent(approvalId)}/${decision}`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      }
+      {},
+      { token, ...(fetchImpl ? { fetchImpl } : {}) }
     );
-    const data = await res.json().catch(() => ({}));
     return {
-      ok: res.ok,
-      httpStatus: res.status,
+      ok: true,
+      httpStatus: 200,
       confirmation: data?.confirmation || null,
-      error: res.ok ? null : (data?.error || `Failed to ${decision} confirmation.`),
+      error: null,
       code: data?.code || null
     };
-  } catch {
-    return { ok: false, error: 'Network error while submitting confirmation decision.' };
+  } catch (err) {
+    if (err?.isNetworkError) {
+      return { ok: false, error: 'Network error while submitting confirmation decision.' };
+    }
+    return {
+      ok: false,
+      httpStatus: err?.status || 0,
+      confirmation: null,
+      error: err?.message || `Failed to ${decision} confirmation.`,
+      code: err?.code || null
+    };
   }
 }
 
 export async function fetchExecutionConfirmations({
   executionId,
   token = null,
-  fetchImpl = globalThis.fetch
+  fetchImpl = undefined
 } = {}) {
   if (!executionId || !token) return [];
   try {
-    const res = await fetchImpl(
+    const data = await api.get(
       `/api/chat/executions/${encodeURIComponent(executionId)}/confirmations`,
-      {
-        headers: { Authorization: `Bearer ${token}` }
-      }
+      { token, ...(fetchImpl ? { fetchImpl } : {}) }
     );
-    if (!res.ok) return [];
-    const data = await res.json();
     return Array.isArray(data?.confirmations) ? data.confirmations : [];
   } catch {
     return [];

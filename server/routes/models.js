@@ -47,8 +47,7 @@ export function buildModelsCatalog({
       vision: Boolean(caps.vision),
       search: Boolean(caps.search || caps.searchGrounding),
       longContext: Boolean(caps.longContext),
-      streaming: Boolean(caps.streaming),
-      tools: Boolean(caps.tools)
+      streaming: Boolean(caps.streaming)
     };
 
     const rawModels = Array.isArray(cfg.models) ? cfg.models : [];

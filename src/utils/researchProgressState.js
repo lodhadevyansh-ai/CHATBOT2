@@ -135,21 +135,22 @@ export function applyResearchEventToMessages(messages, messageId, payload) {
   });
 }
 
+import { api } from '../api/client.js';
+
 /**
  * Recovers active research execution status after a Socket.IO reconnect.
  */
 export async function fetchResearchExecutionStatus({
   executionId,
   token = null,
-  fetchImpl = globalThis.fetch
+  fetchImpl = undefined
 } = {}) {
   if (!executionId || !token) return null;
   try {
-    const res = await fetchImpl(`/api/chat/executions/${encodeURIComponent(executionId)}/status`, {
-      headers: { Authorization: `Bearer ${token}` }
+    const data = await api.get(`/api/chat/executions/${encodeURIComponent(executionId)}/status`, {
+      token,
+      ...(fetchImpl ? { fetchImpl } : {})
     });
-    if (!res.ok) return null;
-    const data = await res.json();
     return data?.researchState || null;
   } catch {
     return null;

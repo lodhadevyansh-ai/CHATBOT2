@@ -143,33 +143,38 @@ export function applyExecutionProgressToMessages(messages, messageId, event) {
   });
 }
 
+import { api } from '../api/client.js';
+
 /**
  * Sends a server-side cancellation request for a specific active executionId.
  */
 export async function cancelActiveExecutionRequest({
   executionId,
   token = null,
-  fetchImpl = globalThis.fetch
+  fetchImpl = undefined
 } = {}) {
   if (!executionId || typeof executionId !== 'string') {
     return { ok: false, status: 'missing_execution_id' };
   }
-  const headers = {};
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
   try {
-    const res = await fetchImpl(`/api/chat/executions/${encodeURIComponent(executionId)}/cancel`, {
-      method: 'POST',
-      headers
-    });
-    const data = await res.json().catch(() => ({}));
+    const data = await api.post(
+      `/api/chat/executions/${encodeURIComponent(executionId)}/cancel`,
+      undefined,
+      { token: token || undefined, ...(fetchImpl ? { fetchImpl } : {}) }
+    );
     return {
-      ok: res.ok,
-      httpStatus: res.status,
-      ...data
+      ok: true,
+      httpStatus: 200,
+      ...(data || {})
     };
-  } catch {
-    return { ok: false, status: 'network_error' };
+  } catch (err) {
+    if (err?.isNetworkError) {
+      return { ok: false, status: 'network_error' };
+    }
+    return {
+      ok: false,
+      httpStatus: err?.status || 0,
+      error: err?.message || 'Cancellation failed.'
+    };
   }
 }
