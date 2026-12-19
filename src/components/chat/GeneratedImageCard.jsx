@@ -35,7 +35,19 @@ export function GeneratedImageCard({ alt, url, onOpenLightbox }) {
         <span className="img-hd-badge">1024x1024 HD</span>
       </div>
 
-      <div className="generated-image-frame" onClick={() => onOpenLightbox && onOpenLightbox(url, alt)}>
+      <div
+        className="generated-image-frame"
+        role="button"
+        tabIndex={0}
+        aria-label={`Open fullscreen preview of ${alt || 'AI Generated Image'}`}
+        onClick={() => onOpenLightbox && onOpenLightbox(url, alt)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (onOpenLightbox) onOpenLightbox(url, alt);
+          }
+        }}
+      >
         {loading && !error && (
           <div className="image-loading-skeleton">
             <div className="skeleton-spinner"></div>

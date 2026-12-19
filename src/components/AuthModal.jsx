@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api/client';
+import { Modal } from './ui/Modal';
 import './AuthModal.css';
 
 export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess }) {
@@ -171,39 +172,53 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
   };
 
   return (
-    <div className="auth-modal-overlay" onClick={onClose}>
-      <div className="auth-modal-card" onClick={(e) => e.stopPropagation()}>
-        <button className="auth-modal-close" onClick={onClose} aria-label="Close">
-          ✕
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="auth-modal-title"
+      overlayClassName="auth-modal-overlay"
+      containerClassName="auth-modal-card"
+    >
+      <button type="button" className="auth-modal-close" onClick={onClose} aria-label="Close authentication dialog">
+        ✕
+      </button>
+
+      <div className="auth-tabs" role="tablist" aria-label="Authentication options">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'login'}
+          className={`auth-tab ${tab === 'login' ? 'active' : ''}`}
+          onClick={() => handleTabSwitch('login')}
+        >
+          Log In
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'signup'}
+          className={`auth-tab ${tab === 'signup' ? 'active' : ''}`}
+          onClick={() => handleTabSwitch('signup')}
+        >
+          Create Account
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'forgot'}
+          className={`auth-tab ${tab === 'forgot' ? 'active' : ''}`}
+          onClick={() => handleTabSwitch('forgot')}
+        >
+          Reset Password
+        </button>
+      </div>
 
-        <div className="auth-tabs">
-          <button
-            className={`auth-tab ${tab === 'login' ? 'active' : ''}`}
-            onClick={() => handleTabSwitch('login')}
-          >
-            Log In
-          </button>
-          <button
-            className={`auth-tab ${tab === 'signup' ? 'active' : ''}`}
-            onClick={() => handleTabSwitch('signup')}
-          >
-            Create Account
-          </button>
-          <button
-            className={`auth-tab ${tab === 'forgot' ? 'active' : ''}`}
-            onClick={() => handleTabSwitch('forgot')}
-          >
-            Reset Password
-          </button>
-        </div>
+      {error && <div className="auth-alert error" role="alert">⚠️ {error}</div>}
+      {success && <div className="auth-alert success" role="status" aria-live="polite">✅ {success}</div>}
 
-        {error && <div className="auth-alert error">⚠️ {error}</div>}
-        {success && <div className="auth-alert success">✅ {success}</div>}
-
-        {tab === 'login' && (
-          <form className="auth-form" onSubmit={handleLoginSubmit}>
-            <h2 className="auth-title">Welcome Back</h2>
+      {tab === 'login' && (
+        <form className="auth-form" onSubmit={handleLoginSubmit}>
+          <h2 id="auth-modal-title" className="auth-title">Welcome Back</h2>
             <p className="auth-subtitle">Sign in to your chatbot account</p>
 
             <div className="form-group">
@@ -256,7 +271,7 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
 
         {tab === 'signup' && (
           <form className="auth-form" onSubmit={handleSignupSubmit}>
-            <h2 className="auth-title">Create Account</h2>
+            <h2 id="auth-modal-title" className="auth-title">Create Account</h2>
             <p className="auth-subtitle">Join us to start chatting with AI</p>
 
             <div className="form-group">
@@ -324,7 +339,7 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
 
         {tab === 'forgot' && (
           <div className="forgot-password-container">
-            <h2 className="auth-title">Forgot Password</h2>
+            <h2 id="auth-modal-title" className="auth-title">Forgot Password</h2>
             <p className="auth-subtitle">
               {resetStep === 1
                 ? 'Enter your registered email or username to get a reset code'
@@ -412,7 +427,6 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login', onAuthSuccess
             )}
           </div>
         )}
-      </div>
-    </div>
+    </Modal>
   );
 }

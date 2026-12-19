@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { api } from '../api/client';
+import { Modal } from './ui/Modal';
 import './CodeAssistantModal.css';
 import { ZapIcon, BrainIcon, BugIcon, SparklesIcon, AnalyticsIcon } from './Icons';
 import { FormattedMessage } from './chat/FormattedMessage';
@@ -207,19 +208,25 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
   };
 
   return (
-    <div className="code-modal-overlay" onClick={onClose}>
-      <div className="code-modal-container" onClick={(e) => e.stopPropagation()}>
-        {/* Header */}
-        <div className="code-modal-header">
-          <div className="code-modal-title">
-            <span className="code-icon-badge">💻</span>
-            <div>
-              <h2>Phase 12: Code Assistant</h2>
-              <p>Explain code, detect bugs, optimize & analyze Big-O complexity for any programming language</p>
-            </div>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="code-modal-title"
+      describedBy="code-modal-subtitle"
+      overlayClassName="code-modal-overlay"
+      containerClassName="code-modal-container"
+    >
+      {/* Header */}
+      <div className="code-modal-header">
+        <div className="code-modal-title">
+          <span className="code-icon-badge" aria-hidden="true">💻</span>
+          <div>
+            <h2 id="code-modal-title">Phase 12: Code Assistant</h2>
+            <p id="code-modal-subtitle">Explain code, detect bugs, optimize &amp; analyze Big-O complexity for any programming language</p>
           </div>
-          <button className="code-modal-close" onClick={onClose} title="Close Modal">✕</button>
         </div>
+        <button type="button" className="code-modal-close" onClick={onClose} title="Close Modal" aria-label="Close code assistant">✕</button>
+      </div>
 
         {/* Content Body */}
         <div className="code-modal-body">
@@ -557,7 +564,6 @@ export function CodeAssistantModal({ isOpen, onClose, onSendToChat, selectedMode
           <span className="footer-tip">💡 <em>Tip: Great for LeetCode practice, DSA problem solving, code reviews, and quick debugging!</em></span>
           <button type="button" className="btn-close-modal" onClick={onClose}>Close</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

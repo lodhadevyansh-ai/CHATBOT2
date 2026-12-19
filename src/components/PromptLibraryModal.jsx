@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { DEFAULT_PROMPT_EXAMPLES } from '../constants/prompts';
+import { Modal } from './ui/Modal';
 import './PromptLibraryModal.css';
 import { EditIcon, TrashIcon, SparklesIcon, BookmarkIcon, PlusIcon, MonitorIcon } from './Icons';
 
@@ -139,18 +140,24 @@ export function PromptLibraryModal({ isOpen, onClose, onSelectPrompt }) {
   const filteredCustom = filterPrompts(customPrompts);
 
   return (
-    <div className="prompt-modal-overlay" onClick={onClose}>
-      <div className="prompt-modal-container" onClick={(e) => e.stopPropagation()}>
-        <div className="prompt-modal-header">
-          <div className="prompt-modal-title">
-            <span className="prompt-title-icon">📚</span>
-            <div>
-              <h2>Prompt Library <span className="phase-pill font-mono">Phase 18</span></h2>
-              <p className="prompt-subtitle">Curated AI prompts, saved commands, and instant workflows</p>
-            </div>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="prompt-modal-title"
+      describedBy="prompt-modal-subtitle"
+      overlayClassName="prompt-modal-overlay"
+      containerClassName="prompt-modal-container"
+    >
+      <div className="prompt-modal-header">
+        <div className="prompt-modal-title">
+          <span className="prompt-title-icon" aria-hidden="true">📚</span>
+          <div>
+            <h2 id="prompt-modal-title">Prompt Library <span className="phase-pill font-mono">Phase 18</span></h2>
+            <p id="prompt-modal-subtitle" className="prompt-subtitle">Curated AI prompts, saved commands, and instant workflows</p>
           </div>
-          <button type="button" className="prompt-modal-close" onClick={onClose}>✕</button>
         </div>
+        <button type="button" className="prompt-modal-close" onClick={onClose} aria-label="Close prompt library">✕</button>
+      </div>
 
         <div className="prompt-search-bar-wrapper">
           <span className="search-icon">🔍</span>
@@ -226,7 +233,15 @@ export function PromptLibraryModal({ isOpen, onClose, onSelectPrompt }) {
                       <div
                         key={item.id}
                         className="prompt-card"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => handleRunPrompt(item.prompt)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleRunPrompt(item.prompt);
+                          }
+                        }}
                         title="Click to use this prompt in chat"
                       >
                         <div className="prompt-card-header">
@@ -289,7 +304,7 @@ export function PromptLibraryModal({ isOpen, onClose, onSelectPrompt }) {
 
                     if (isEditing) {
                       return (
-                        <div key={item.id} className="prompt-card custom-card editing-card" onClick={(e) => e.stopPropagation()}>
+                        <div key={item.id} className="prompt-card custom-card editing-card">
                           <div className="edit-prompt-form-mini">
                             <input
                               type="text"
@@ -330,7 +345,15 @@ export function PromptLibraryModal({ isOpen, onClose, onSelectPrompt }) {
                       <div
                         key={item.id}
                         className="prompt-card custom-card"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => handleRunPrompt(item.prompt)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleRunPrompt(item.prompt);
+                          }
+                        }}
                         title="Click to use this prompt in chat"
                       >
                         <div className="prompt-card-header">
@@ -436,7 +459,6 @@ export function PromptLibraryModal({ isOpen, onClose, onSelectPrompt }) {
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

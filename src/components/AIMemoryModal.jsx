@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Modal } from './ui/Modal';
 import './AIMemoryModal.css';
 import { ClearIcon, TrashIcon } from './Icons';
 
@@ -90,20 +91,25 @@ export function AIMemoryModal({
   const isConnected = mongoStatus?.connected;
 
   return (
-    <div className="memory-modal-overlay" onClick={onClose}>
-      <div className="memory-modal-container" onClick={(e) => e.stopPropagation()}>
-        <div className="memory-modal-header">
-          <div className="memory-title-group">
-            <h2 className="memory-modal-title">🧠 AI Memory</h2>
-            <div className={`mongo-status-badge ${isConnected ? 'connected' : 'offline'}`} title={mongoStatus.statusMessage || ''}>
-              <span className="status-dot-indicator"></span>
-              <span>{isConnected ? 'MongoDB Connected' : 'Local DB Sync Mode'}</span>
-            </div>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="memory-modal-title"
+      overlayClassName="memory-modal-overlay"
+      containerClassName="memory-modal-container"
+    >
+      <div className="memory-modal-header">
+        <div className="memory-title-group">
+          <h2 id="memory-modal-title" className="memory-modal-title">🧠 AI Memory</h2>
+          <div className={`mongo-status-badge ${isConnected ? 'connected' : 'offline'}`} title={mongoStatus.statusMessage || ''}>
+            <span className="status-dot-indicator"></span>
+            <span>{isConnected ? 'MongoDB Connected' : 'Local DB Sync Mode'}</span>
           </div>
-          <button type="button" className="memory-modal-close-btn" onClick={onClose} title="Close">
-            &times;
-          </button>
         </div>
+        <button type="button" className="memory-modal-close-btn" onClick={onClose} title="Close" aria-label="Close AI memory dialog">
+          &times;
+        </button>
+      </div>
 
         <div className="memory-modal-body">
           <div className="memory-intro-banner">
@@ -340,7 +346,6 @@ export function AIMemoryModal({
             Done
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

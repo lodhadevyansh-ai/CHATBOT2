@@ -1,20 +1,21 @@
-import { useRef, useEffect, useCallback } from 'react';
+import { useRef, useEffect, useCallback, useState } from 'react';
 import RobotProfileImage from '../../assets/robot.png';
 import { EditIcon, PaletteIcon, GlobeIcon, CodeIcon, PromptIcon } from '../Icons';
 import { isNearBottom } from '../../utils/chatMessageHelpers';
+import { getChatStatusPhase, getAnnouncementForTransition } from '../../utils/liveAnnouncements';
 import { ChatMessage } from './ChatMessage';
 
 export function TypingIndicator({ isBotTyping, typingUsers }) {
   if (!isBotTyping && (!typingUsers || typingUsers.length === 0)) return null;
 
   return (
-    <div className="typing-indicator-wrapper">
+    <div className="typing-indicator-wrapper" role="status" aria-live="polite" aria-atomic="true">
       {isBotTyping && (
         <div className="chat-message-robot typing-bubble">
           <img src={RobotProfileImage} className="chat-message-profile" alt="Robot Profile" />
           <div className="typing-dots-card">
             <span className="typing-bot-label">🤖 AI Assistant is typing</span>
-            <div className="typing-bounce-dots">
+            <div className="typing-bounce-dots" aria-hidden="true">
               <span className="dot dot1"></span>
               <span className="dot dot2"></span>
               <span className="dot dot3"></span>
@@ -66,6 +67,22 @@ export function ChatMessages({
   const chatMessagesRef = useRef(null);
   const shouldAutoScrollRef = useRef(true);
   const prevMsgCountRef = useRef(0);
+  const prevPhaseRef = useRef('idle');
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+
+  const latestRobotMessage =
+    chatMessages.length > 0 && chatMessages[chatMessages.length - 1]?.sender === 'robot'
+      ? chatMessages[chatMessages.length - 1]
+      : null;
+
+  useEffect(() => {
+    const nextPhase = getChatStatusPhase({ isLoading, isBotTyping, latestRobotMessage });
+    const announcement = getAnnouncementForTransition(prevPhaseRef.current, nextPhase);
+    prevPhaseRef.current = nextPhase;
+    if (announcement) {
+      setLiveAnnouncement(announcement);
+    }
+  }, [isLoading, isBotTyping, latestRobotMessage]);
 
   const handleScroll = useCallback(() => {
     const containerElem = chatMessagesRef.current;
@@ -84,7 +101,10 @@ export function ChatMessages({
   }, [chatMessages, isBotTyping, typingUsers]);
 
   return (
-    <div className="chat-messages-container" ref={chatMessagesRef} onScroll={handleScroll}>
+    <div className="chat-messages-container" ref={chatMessagesRef} onScroll={handleScroll} role="log" aria-label="Chat conversation">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
       {!user && (
         <div className="guest-banner">
           <span>🔒 You are chatting as a guest. </span>

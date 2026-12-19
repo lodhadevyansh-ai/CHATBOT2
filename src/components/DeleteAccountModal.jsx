@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { api } from '../api/client';
+import { Modal } from './ui/Modal';
 import './DeleteAccountModal.css';
 import { TrashIcon } from './Icons';
 
@@ -94,17 +95,23 @@ export function DeleteAccountModal({
   };
 
   return (
-    <div className="delete-modal-overlay" onClick={onClose}>
-      <div className="delete-modal-card" onClick={(e) => e.stopPropagation()}>
-        <button className="delete-modal-close" onClick={onClose} aria-label="Close">
-          ✕
-        </button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="delete-account-modal-title"
+      describedBy="delete-account-warning"
+      overlayClassName="delete-modal-overlay"
+      containerClassName="delete-modal-card"
+    >
+      <button type="button" className="delete-modal-close" onClick={onClose} aria-label="Close delete account dialog">
+        ✕
+      </button>
 
-        <div className="delete-header">
-          <div className="delete-icon-badge">
-            <TrashIcon size={24} />
-          </div>
-          <h2 className="delete-title">Delete Account</h2>
+      <div className="delete-header">
+        <div className="delete-icon-badge" aria-hidden="true">
+          <TrashIcon size={24} />
+        </div>
+        <h2 id="delete-account-modal-title" className="delete-title">Delete Account</h2>
           <p className="delete-subtitle">
             Choose an account to permanently delete.
           </p>
@@ -148,12 +155,12 @@ export function DeleteAccountModal({
           </div>
         </div>
 
-        <div className="delete-warning-box">
+        <div id="delete-account-warning" className="delete-warning-box">
           ⚠️ <strong>Warning:</strong> Deleting <strong>{targetUser.email || targetUser.username}</strong> is permanent. All associated chat history and settings will be wiped.
         </div>
 
-        {error && <div className="delete-alert error">⚠️ {error}</div>}
-        {success && <div className="delete-alert success">✅ {success}</div>}
+        {error && <div className="delete-alert error" role="alert">⚠️ {error}</div>}
+        {success && <div className="delete-alert success" role="status" aria-live="polite">✅ {success}</div>}
 
         <form className="delete-form" onSubmit={handleDeleteSubmit}>
           <div className="form-group">
@@ -188,8 +195,7 @@ export function DeleteAccountModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }
 

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../api/client';
+import { Modal } from './ui/Modal';
 import { ClearIcon, PaperclipIcon } from './Icons';
 import './DocumentLibrary.css';
 
@@ -191,19 +192,25 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
   };
 
   return (
-    <div className="doclib-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label="Document Library">
-      <div className="doclib-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="doclib-header">
-          <div>
-            <h2>Document Library</h2>
-            <p className="doclib-subtitle">
-              Upload PDF, DOCX, TXT, or Markdown files to extract, chunk, and index them.
-            </p>
-          </div>
-          <button type="button" className="doclib-close-btn" onClick={onClose} title="Close">
-            <ClearIcon size={18} />
-          </button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="doclib-modal-title"
+      describedBy="doclib-modal-subtitle"
+      overlayClassName="doclib-overlay"
+      containerClassName="doclib-modal"
+    >
+      <div className="doclib-header">
+        <div>
+          <h2 id="doclib-modal-title">Document Library</h2>
+          <p id="doclib-modal-subtitle" className="doclib-subtitle">
+            Upload PDF, DOCX, TXT, or Markdown files to extract, chunk, and index them.
+          </p>
         </div>
+        <button type="button" className="doclib-close-btn" onClick={onClose} title="Close" aria-label="Close document library">
+          <ClearIcon size={18} />
+        </button>
+      </div>
 
         {!token ? (
           <div className="doclib-auth-notice">
@@ -440,7 +447,6 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
             )}
           </>
         )}
-      </div>
-    </div>
+    </Modal>
   );
 }

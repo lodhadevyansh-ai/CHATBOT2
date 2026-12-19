@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../api/client';
+import { Modal } from './ui/Modal';
 import './GlobalSearchModal.css';
 
 export function GlobalSearchModal({
@@ -88,19 +89,25 @@ export function GlobalSearchModal({
   const showMemories = activeCategory === 'all' || activeCategory === 'memories';
 
   return (
-    <div className="search-modal-backdrop" onClick={onClose}>
-      <div className="search-modal-container" onClick={(e) => e.stopPropagation()}>
-        {/* Modal Header */}
-        <div className="search-modal-header">
-          <div className="search-header-title">
-            <span className="phase-pill font-mono">Phase 16</span>
-            <h2>Search Feature</h2>
-            <span className="shortcut-badge font-mono">Ctrl + K</span>
-          </div>
-          <button type="button" className="search-close-btn" onClick={onClose} title="Close Search (Esc)">
-            ✕
-          </button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="search-modal-title"
+      overlayClassName="search-modal-backdrop"
+      containerClassName="search-modal-container"
+      initialFocusRef={inputRef}
+    >
+      {/* Modal Header */}
+      <div className="search-modal-header">
+        <div className="search-header-title">
+          <span className="phase-pill font-mono">Phase 16</span>
+          <h2 id="search-modal-title">Search Feature</h2>
+          <span className="shortcut-badge font-mono">Ctrl + K</span>
         </div>
+        <button type="button" className="search-close-btn" onClick={onClose} title="Close Search (Esc)" aria-label="Close global search">
+          ✕
+        </button>
+      </div>
 
         {/* Main Search Input Bar */}
         <div className="search-input-box">
@@ -194,9 +201,11 @@ export function GlobalSearchModal({
                 </div>
                 <div className="results-items-list">
                   {results.chats.map((chat) => (
-                    <div
+                    <button
+                      type="button"
                       key={chat.id}
                       className="result-item-card"
+                      style={{ width: '100%', textAlign: 'left' }}
                       onClick={() => {
                         onSelectConversation(chat.id);
                         onClose();
@@ -208,7 +217,7 @@ export function GlobalSearchModal({
                         <p className="item-snippet">{chat.matchingSnippet}</p>
                       </div>
                       <span className="action-hint">Jump to chat ➔</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -223,9 +232,11 @@ export function GlobalSearchModal({
                 </div>
                 <div className="results-items-list">
                   {results.files.map((file, idx) => (
-                    <div
+                    <button
+                      type="button"
                       key={file.id || idx}
                       className="result-item-card"
+                      style={{ width: '100%', textAlign: 'left' }}
                       onClick={() => {
                         if (file.convId) onSelectConversation(file.convId);
                         onClose();
@@ -237,7 +248,7 @@ export function GlobalSearchModal({
                         <p className="item-snippet">Attachment in chat: {file.convTitle || 'Conversation'}</p>
                       </div>
                       <span className="file-type-pill">{file.type ? file.type.toUpperCase() : 'FILE'}</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -252,9 +263,11 @@ export function GlobalSearchModal({
                 </div>
                 <div className="results-items-list">
                   {results.prompts.map((p) => (
-                    <div
+                    <button
+                      type="button"
                       key={p.id}
                       className="result-item-card"
+                      style={{ width: '100%', textAlign: 'left' }}
                       onClick={() => {
                         if (onSelectPrompt) onSelectPrompt(p.prompt);
                         onClose();
@@ -266,7 +279,7 @@ export function GlobalSearchModal({
                         <p className="item-snippet">{p.prompt}</p>
                       </div>
                       <span className="action-hint">Use prompt ↵</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -281,9 +294,11 @@ export function GlobalSearchModal({
                 </div>
                 <div className="results-items-list">
                   {results.commands.map((cmd) => (
-                    <div
+                    <button
+                      type="button"
                       key={cmd.command}
                       className="result-item-card"
+                      style={{ width: '100%', textAlign: 'left' }}
                       onClick={() => {
                         if (onRunCommand) onRunCommand(cmd.command);
                         onClose();
@@ -295,7 +310,7 @@ export function GlobalSearchModal({
                         <p className="item-snippet">{cmd.desc}</p>
                       </div>
                       <span className="action-hint">Execute ⚡</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -310,9 +325,11 @@ export function GlobalSearchModal({
                 </div>
                 <div className="results-items-list">
                   {results.memories.map((mem) => (
-                    <div
+                    <button
+                      type="button"
                       key={mem.id || mem._id}
                       className="result-item-card"
+                      style={{ width: '100%', textAlign: 'left' }}
                       onClick={() => {
                         if (onOpenMemoryModal) onOpenMemoryModal();
                         onClose();
@@ -324,7 +341,7 @@ export function GlobalSearchModal({
                         <p className="item-snippet">{mem.value}</p>
                       </div>
                       <span className="item-cat-badge">{mem.category || 'Memory'}</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -341,7 +358,6 @@ export function GlobalSearchModal({
             ↓
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Modal } from './ui/Modal';
 import './RealTimeStatusModal.css';
 import { UsersIcon, SparklesIcon, ZapIcon } from './Icons';
 import { socketManager } from '../socket';
@@ -20,15 +21,20 @@ export function RealTimeStatusModal({ isOpen, onClose, socketConnected, onlineUs
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="realtime-modal-container" onClick={(e) => e.stopPropagation()}>
-        <div className="realtime-modal-header">
-          <div className="realtime-header-title">
-            <span className="realtime-header-icon"><ZapIcon size={16} /></span>
-            <h3>Real-Time Socket.io Live Status</h3>
-          </div>
-          <button className="btn-close-modal" onClick={onClose} title="Close">✕</button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="realtime-modal-title"
+      overlayClassName="modal-backdrop"
+      containerClassName="realtime-modal-container"
+    >
+      <div className="realtime-modal-header">
+        <div className="realtime-header-title">
+          <span className="realtime-header-icon" aria-hidden="true"><ZapIcon size={16} /></span>
+          <h3 id="realtime-modal-title">Real-Time Socket.io Live Status</h3>
         </div>
+        <button type="button" className="btn-close-modal" onClick={onClose} title="Close" aria-label="Close real-time status dialog">✕</button>
+      </div>
 
         <div className="realtime-connection-banner">
           <div className="status-indicator-group">
@@ -135,7 +141,6 @@ export function RealTimeStatusModal({ isOpen, onClose, socketConnected, onlineUs
         <div className="realtime-modal-footer">
           <button className="btn-secondary-close" onClick={onClose}>Close</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

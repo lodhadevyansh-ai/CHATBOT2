@@ -11,9 +11,11 @@ export function MemoryBanners({
   return (
     <>
       {memoryToast && (
-        <div className="memory-toast-banner" onClick={onOpenMemoryModal}>
+        <div className="memory-toast-banner" role="status" aria-live="polite">
           <span>{memoryToast}</span>
-          <button type="button" className="btn-view-memory-toast">View Memory 🧠</button>
+          <button type="button" className="btn-view-memory-toast" onClick={onOpenMemoryModal}>
+            View Memory 🧠
+          </button>
         </div>
       )}
 

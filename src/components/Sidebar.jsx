@@ -185,17 +185,25 @@ export function Sidebar({
               <div
                 key={convId}
                 className={`conversation-item ${isActive ? 'active' : ''}`}
-                onClick={() => onSelectConversation && onSelectConversation(convId)}
+                role="button"
+                tabIndex={0}
+                onClick={() => !isEditing && onSelectConversation && onSelectConversation(convId)}
+                onKeyDown={(e) => {
+                  if (!isEditing && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    if (onSelectConversation) onSelectConversation(convId);
+                  }
+                }}
               >
                 {isEditing ? (
-                  <div className="rename-input-container" onClick={(e) => e.stopPropagation()}>
+                  <div className="rename-input-container">
                     <input
                       type="text"
                       className="rename-input"
+                      aria-label="Rename conversation title"
                       value={editingTitle}
                       onChange={(e) => setEditingTitle(e.target.value)}
                       onKeyDown={(e) => handleKeyDownRename(e, convId)}
-                      autoFocus
                     />
                     <button
                       type="button"
@@ -252,8 +260,10 @@ export function Sidebar({
 
       {/* ONLINE USERS Section */}
       <div className="sidebar-realtime-section">
-        <div
+        <button
+          type="button"
           className="realtime-sidebar-header"
+          style={{ width: '100%', background: 'transparent', border: 'none', textAlign: 'left' }}
           onClick={() => onOpenRealTimeModal && onOpenRealTimeModal()}
           title="Click to view Socket.io connection details"
         >
@@ -262,7 +272,7 @@ export function Sidebar({
             <span className="realtime-section-heading">ONLINE USERS</span>
           </div>
           <span className="online-badge-count">{onlineCount || (onlineUsers ? onlineUsers.length : 1)}</span>
-        </div>
+        </button>
         <div className="sidebar-online-users-list">
           {onlineUsers && onlineUsers.length > 0 ? (
             onlineUsers.map((u, idx) => {
@@ -320,11 +330,22 @@ export function Sidebar({
                     <div
                       key={acc.user.id || acc.token || `pop-acc-${idx}`}
                       className={`account-popover-item ${isActive ? 'active' : ''}`}
+                      role="button"
+                      tabIndex={0}
                       onClick={() => {
                         if (!isActive && onSwitchAccount) {
                           onSwitchAccount(acc);
                         }
                         setIsAccountMenuOpen(false);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          if (!isActive && onSwitchAccount) {
+                            onSwitchAccount(acc);
+                          }
+                          setIsAccountMenuOpen(false);
+                        }
                       }}
                     >
                       <div className="account-popover-avatar">{accInitials}</div>
