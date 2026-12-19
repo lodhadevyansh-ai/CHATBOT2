@@ -288,3 +288,17 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+@media (max-width: 768px) {
+  .doclib-header,
+  .doclib-body,
+  .doclib-upload-bar {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .doclib-item-row,
+  .doclib-item-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

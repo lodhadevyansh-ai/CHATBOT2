@@ -14,6 +14,8 @@ export function Sidebar({
   searchQuery = '',
   onSearchChange,
   isOpen = true,
+  isMobile = false,
+  onCloseDrawer = null,
   themeChoice = 'system',
   onSelectTheme,
   onlineUsers = [],
@@ -33,6 +35,30 @@ export function Sidebar({
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
   const [isLogoutFlyoutOpen, setIsLogoutFlyoutOpen] = useState(false);
   const accountMenuRef = useRef(null);
+  const drawerCloseBtnRef = useRef(null);
+
+  useEffect(() => {
+    if (!isMobile || !isOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && typeof onCloseDrawer === 'function') {
+        e.preventDefault();
+        onCloseDrawer();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    const rafId = requestAnimationFrame(() => {
+      drawerCloseBtnRef.current?.focus?.();
+    });
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isMobile, isOpen, onCloseDrawer]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -113,19 +139,56 @@ export function Sidebar({
 
   if (!isOpen) return null;
 
+  const closeIfMobile = () => {
+    if (isMobile && typeof onCloseDrawer === 'function') {
+      onCloseDrawer();
+    }
+  };
+
   return (
-    <aside className="app-sidebar">
-      <div className="sidebar-header">
-        <button
-          className="btn-new-chat"
-          onClick={() => onNewChat && onNewChat()}
-          type="button"
-        >
-          <div className="new-chat-left">
-            <PlusIcon size={14} className="new-chat-plus" />
-            <span>New chat</span>
+    <>
+      {isMobile && (
+        // Backdrop click dismissal is paired with Escape key handler above
+        // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+        <div
+          className="sidebar-mobile-backdrop"
+          data-sidebar-backdrop="true"
+          onMouseDown={() => closeIfMobile()}
+        />
+      )}
+      <aside
+        id="app-sidebar-drawer"
+        className={`app-sidebar ${isMobile ? 'mobile-drawer' : ''}`}
+        aria-label="Sidebar navigation"
+      >
+        <div className="sidebar-header">
+          <div className="sidebar-header-top-row">
+            <button
+              className="btn-new-chat"
+              onClick={() => {
+                if (onNewChat) onNewChat();
+                closeIfMobile();
+              }}
+              type="button"
+            >
+              <div className="new-chat-left">
+                <PlusIcon size={14} className="new-chat-plus" />
+                <span>New chat</span>
+              </div>
+            </button>
+            {isMobile && (
+              <button
+                ref={drawerCloseBtnRef}
+                type="button"
+                className="sidebar-drawer-close-btn"
+                onClick={closeIfMobile}
+                aria-label="Close navigation menu"
+                title="Close menu"
+              >
+                ✕
+              </button>
+            )}
           </div>
-        </button>
 
         <div className="search-container">
           <SearchIcon size={14} className="search-icon" />
@@ -187,11 +250,19 @@ export function Sidebar({
                 className={`conversation-item ${isActive ? 'active' : ''}`}
                 role="button"
                 tabIndex={0}
-                onClick={() => !isEditing && onSelectConversation && onSelectConversation(convId)}
+                onClick={() => {
+                  if (!isEditing && onSelectConversation) {
+                    onSelectConversation(convId);
+                    closeIfMobile();
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (!isEditing && (e.key === 'Enter' || e.key === ' ')) {
                     e.preventDefault();
-                    if (onSelectConversation) onSelectConversation(convId);
+                    if (onSelectConversation) {
+                      onSelectConversation(convId);
+                      closeIfMobile();
+                    }
                   }
                 }}
               >
@@ -540,6 +611,7 @@ export function Sidebar({
           </div>
         </div>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }

@@ -275,3 +275,16 @@
     transform: translateY(0) scale(1);
   }
 }
+
+@media (max-width: 768px) {
+  .delete-modal-card {
+    padding: 18px 14px;
+  }
+  .delete-modal-actions {
+    flex-direction: column-reverse;
+    gap: 8px;
+  }
+  .delete-modal-actions button {
+    width: 100%;
+  }
+}

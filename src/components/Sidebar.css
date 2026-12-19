@@ -21,6 +21,59 @@
   gap: 10px;
 }
 
+.sidebar-header-top-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sidebar-drawer-close-btn {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.95rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sidebar-mobile-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(2px);
+  z-index: 1090;
+}
+
+.app-sidebar.mobile-drawer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: min(290px, 86vw);
+  max-width: 86vw;
+  height: 100dvh;
+  z-index: 1100;
+  box-shadow: 8px 0 30px rgba(0, 0, 0, 0.45);
+}
+
+@media (max-width: 767px) {
+  .app-sidebar:not(.mobile-drawer) {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(290px, 86vw);
+    height: 100dvh;
+    z-index: 1100;
+  }
+}
+
 .btn-new-chat {
   display: flex;
   align-items: center;

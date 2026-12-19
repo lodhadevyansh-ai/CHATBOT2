@@ -283,3 +283,17 @@
 .btn-secondary-close:hover {
   background: var(--bg-hover, #f1f5f9);
 }
+
+@media (max-width: 768px) {
+  .realtime-connection-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .realtime-modal-tabs {
+    flex-wrap: wrap;
+  }
+  .users-list-grid {
+    grid-template-columns: 1fr;
+  }
+}

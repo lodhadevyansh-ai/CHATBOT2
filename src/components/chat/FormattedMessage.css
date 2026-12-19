@@ -352,3 +352,16 @@
 .formatted-message-content .katex-display > .katex {
   white-space: nowrap;
 }
+
+@media (max-width: 768px) {
+  .formatted-message-content {
+    font-size: 0.92rem;
+  }
+  .formatted-message-content .ai-code-block {
+    max-width: 100%;
+  }
+  .formatted-message-content .md-table-wrapper {
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+}

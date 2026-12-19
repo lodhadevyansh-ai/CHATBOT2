@@ -222,3 +222,16 @@ input:checked + .toggle-slider:before {
 .btn-voice-done:hover {
   background: #4f46e5;
 }
+
+@media (max-width: 768px) {
+  .voice-modal-header,
+  .voice-modal-body,
+  .voice-modal-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .voice-setting-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

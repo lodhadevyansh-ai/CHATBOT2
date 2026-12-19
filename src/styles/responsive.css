@@ -1,0 +1,228 @@
+/* ==========================================================================
+   Phase 6.7: Consolidated Responsive Foundation, Modal Viewport Containment,
+   Overflow Prevention & Touch Target Rules
+   Breakpoints: 360px / 390px (mobile), 768px (tablet), 1024px / 1280px (desktop)
+   ========================================================================== */
+
+/* 1. Global Horizontal Overflow Prevention & Flex Shrinking */
+html,
+body,
+#root,
+.app-root {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.main-layout-wrapper {
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+
+.chat-viewport {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Fluid media & message content containment */
+.chat-message-text {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chat-message-text img,
+.generated-img-element,
+.attached-img-preview,
+.lightbox-main-img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* 2. Consolidated Accessible Modal Viewport Containment (All 12 Modals) */
+[data-modal-backdrop="true"] {
+  padding: 16px;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+[data-modal-backdrop="true"] > [role="dialog"][aria-modal="true"] {
+  max-width: min(100%, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+/* 3. Tablet & Below (<= 1024px) */
+@media (max-width: 1024px) {
+  .chat-messages-container {
+    padding-left: clamp(12px, 3vw, 24px);
+    padding-right: clamp(12px, 3vw, 24px);
+  }
+
+  .chat-input-container {
+    padding-left: clamp(10px, 2.5vw, 20px);
+    padding-right: clamp(10px, 2.5vw, 20px);
+  }
+}
+
+/* 4. Mobile & Small Tablet (<= 768px) */
+@media (max-width: 768px) {
+  [data-modal-backdrop="true"] {
+    padding: 8px;
+    align-items: flex-start;
+  }
+
+  [data-modal-backdrop="true"] > [role="dialog"][aria-modal="true"] {
+    width: 100% !important;
+    max-width: calc(100vw - 16px) !important;
+    max-height: calc(100dvh - 16px) !important;
+    margin: auto 0;
+    border-radius: 14px;
+  }
+
+  /* Header containment on narrow screens */
+  .app-header {
+    padding: 8px 10px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .header-left {
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .header-actions {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .active-chat-title-badge {
+    display: none;
+  }
+
+  .custom-dropdown-btn.model-selector-btn {
+    max-width: min(195px, 46vw);
+  }
+
+  .dropdown-btn-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .custom-dropdown-menu,
+  .custom-dropdown-menu.model-dropdown-menu {
+    left: 0;
+    right: auto;
+    min-width: min(280px, calc(100vw - 20px));
+    max-width: calc(100vw - 20px);
+  }
+
+  /* Chat message & welcome hero scaling */
+  .welcome-hero-headline {
+    font-size: clamp(1.35rem, 6vw, 1.9rem);
+  }
+
+  .welcome-hero-chips-grid {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    width: 100%;
+  }
+
+  .chat-message-user,
+  .chat-message-robot {
+    gap: 8px;
+    max-width: 100%;
+  }
+
+  .chat-message-profile {
+    width: 28px;
+    height: 28px;
+  }
+
+  .chat-input-box,
+  .chat-input-wrapper {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .message-voice-toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .user-edit-box {
+    min-width: 0;
+    width: 100%;
+  }
+}
+
+/* 5. Small Mobile (<= 480px, including 360px & 390px) */
+@media (max-width: 480px) {
+  .app-header {
+    padding: 6px 8px;
+  }
+
+  .btn-clear-current-chat span {
+    display: none;
+  }
+
+  .chat-messages-container {
+    padding: 12px 10px;
+  }
+
+  .formatted-message-content .ai-code-pre {
+    padding: 10px 12px;
+    font-size: 0.8rem;
+  }
+
+  .formatted-message-content .md-table {
+    font-size: 0.82rem;
+  }
+
+  .formatted-message-content .md-th,
+  .formatted-message-content .md-td {
+    padding: 6px 8px;
+  }
+
+  .citation-chips-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+/* 6. Touch Target Ergonomics (~44x44px minimum on touch / mobile viewports) */
+@media (max-width: 768px), (pointer: coarse) {
+  .sidebar-toggle-btn,
+  .sidebar-drawer-close-btn,
+  .header-icon-btn,
+  .btn-clear-current-chat,
+  .auth-modal-close,
+  .delete-modal-close,
+  .voice-modal-close,
+  .lang-modal-close,
+  .prompt-modal-close,
+  .code-modal-close,
+  .analytics-close-btn,
+  .doclib-close-btn,
+  .search-close-btn,
+  .memory-modal-close-btn,
+  .btn-lightbox-close,
+  .btn-close-modal {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .custom-dropdown-btn,
+  .custom-dropdown-item,
+  .btn-new-chat,
+  .send-button,
+  .stop-generation-btn,
+  .btn-read-aloud,
+  .btn-msg-action {
+    min-height: 42px;
+  }
+}

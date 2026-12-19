@@ -348,3 +348,19 @@
   border-color: #818cf8;
   transform: translateY(2px);
 }
+
+@media (max-width: 768px) {
+  .search-modal-header,
+  .search-input-box,
+  .search-results-body {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .search-category-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+  .shortcut-badge {
+    display: none;
+  }
+}

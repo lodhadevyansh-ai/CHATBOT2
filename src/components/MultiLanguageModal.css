@@ -212,3 +212,16 @@
   color: var(--text-secondary, #94a3b8);
   text-align: center;
 }
+
+@media (max-width: 768px) {
+  .lang-grid {
+    grid-template-columns: 1fr;
+  }
+  .lang-modal-header,
+  .lang-search-bar,
+  .lang-modal-body,
+  .lang-modal-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}

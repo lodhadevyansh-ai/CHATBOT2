@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { AuthProvider } from './context/AuthContext';
+import { BREAKPOINTS, isMobileViewportWidth, getInitialSidebarOpen } from './utils/responsiveLayout';
 import { useAuth } from './hooks/useAuth';
 import { useConversations } from './hooks/useConversations';
 import { useMemories } from './hooks/useMemories';
@@ -21,8 +22,21 @@ function AppContent() {
   const memoriesState = useMemories({ token: auth.token, user: auth.user });
   const prefs = useAppPreferences({ token: auth.token });
 
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' && isMobileViewportWidth(window.innerWidth)
+  );
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
+    typeof window === 'undefined' || getInitialSidebarOpen(window.innerWidth)
+  );
   const [isBottom, setIsBottom] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia(`(max-width: ${BREAKPOINTS.TABLET - 1}px)`);
+    const onChange = (e) => { setIsMobileViewport(e.matches); setIsSidebarOpen(!e.matches); };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   // Modal visibility state
   const [lightboxData, setLightboxData] = useState(null);
@@ -115,6 +129,8 @@ function AppContent() {
           searchQuery={conversationsState.searchQuery}
           onSearchChange={conversationsState.handleSearchChange}
           isOpen={isSidebarOpen}
+          isMobile={isMobileViewport}
+          onCloseDrawer={() => setIsSidebarOpen(false)}
           user={auth.user}
           savedAccounts={auth.savedAccounts}
           onSwitchAccount={auth.switchAccount}
@@ -236,26 +252,11 @@ function AppContent() {
         selectedLanguage={prefs.selectedLanguage}
         onSelectLanguage={prefs.handleSelectLanguage}
         modals={{
-          lightboxData,
-          setLightboxData,
-          isVoiceModalOpen,
-          setIsVoiceModalOpen,
-          isRealTimeModalOpen,
-          setIsRealTimeModalOpen,
-          isMemoryModalOpen,
-          setIsMemoryModalOpen,
-          isPromptModalOpen,
-          setIsPromptModalOpen,
-          isCodeModalOpen,
-          setIsCodeModalOpen,
-          isLangModalOpen,
-          setIsLangModalOpen,
-          isAnalyticsModalOpen,
-          setIsAnalyticsModalOpen,
-          isSearchModalOpen,
-          setIsSearchModalOpen,
-          isDocumentModalOpen,
-          setIsDocumentModalOpen
+          lightboxData, setLightboxData, isVoiceModalOpen, setIsVoiceModalOpen,
+          isRealTimeModalOpen, setIsRealTimeModalOpen, isMemoryModalOpen, setIsMemoryModalOpen,
+          isPromptModalOpen, setIsPromptModalOpen, isCodeModalOpen, setIsCodeModalOpen,
+          isLangModalOpen, setIsLangModalOpen, isAnalyticsModalOpen, setIsAnalyticsModalOpen,
+          isSearchModalOpen, setIsSearchModalOpen, isDocumentModalOpen, setIsDocumentModalOpen
         }}
       />
 
