@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { memo, useState, useEffect, useCallback } from 'react';
 import RobotProfileImage from '../../assets/robot.png';
 import UserProfileImage from '../../assets/user.png';
-import { SUPPORTED_LANGUAGES } from '../MultiLanguageModal';
+import { SUPPORTED_LANGUAGES } from '../../constants/languages';
 import { CitationList } from '../CitationList';
 import { ToolCallTrace } from '../ToolCallTrace';
 import { ResearchProgress } from '../ResearchProgress';
@@ -47,7 +47,7 @@ export function FileBadge({ attachment }) {
   );
 }
 
-export function ChatMessage({
+function ChatMessageComponent({
   message,
   sender,
   user,
@@ -315,4 +315,5 @@ export function ChatMessage({
   );
 }
 
+export const ChatMessage = memo(ChatMessageComponent);
 export default ChatMessage;

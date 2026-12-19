@@ -52,6 +52,7 @@ function AppContent() {
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [isDocumentModalOpen, setIsDocumentModalOpen] = useState(false);
 
+  const handleOpenLightbox = useCallback((url, title) => setLightboxData({ url, title }), []);
   const abortStreamRef = useRef(null);
   const onAbortActiveStream = useCallback(() => {
     abortStreamRef.current?.();
@@ -219,7 +220,7 @@ function AppContent() {
             }}
             onOpenPromptLibrary={() => setIsPromptModalOpen(true)}
             onOpenCodeAssistant={() => setIsCodeModalOpen(true)}
-            onOpenLightbox={(url, title) => setLightboxData({ url, title })}
+            onOpenLightbox={handleOpenLightbox}
             onTranslateMessage={chatStream.handleTranslateMessage}
             onDismissTranslation={chatStream.handleDismissTranslation}
             translatedMessagesMap={chatStream.translatedMessagesMap}

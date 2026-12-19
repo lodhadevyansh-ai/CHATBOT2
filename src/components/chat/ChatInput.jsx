@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { SUPPORTED_LANGUAGES } from '../MultiLanguageModal';
+import { SUPPORTED_LANGUAGES } from '../../constants/languages';
 import {
   DEFAULT_AGENT_PROFILE_ID,
   DEFAULT_AGENT_PROFILES,

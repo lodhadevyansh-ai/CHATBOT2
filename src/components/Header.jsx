@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { SUPPORTED_LANGUAGES } from './MultiLanguageModal';
+import { SUPPORTED_LANGUAGES } from '../constants/languages';
 import {
   getAvailableProviders,
   resolveSelectedModelMeta,

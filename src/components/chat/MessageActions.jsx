@@ -1,5 +1,5 @@
 import { memo, useState, useCallback } from 'react';
-import { SUPPORTED_LANGUAGES } from '../MultiLanguageModal';
+import { SUPPORTED_LANGUAGES } from '../../constants/languages';
 import { copyPlainTextToClipboard } from '../../utils/chatMessageHelpers';
 import './ChatExperience.css';
 
