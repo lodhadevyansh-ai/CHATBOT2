@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useToast } from './useToast';
 
 function stripMarkdown(txt) {
   if (typeof txt !== 'string') return '';
@@ -14,6 +15,7 @@ function stripMarkdown(txt) {
 }
 
 export function useSpeech() {
+  const { showWarning } = useToast();
   const [autoSpeak, setAutoSpeak] = useState(() => {
     try {
       return localStorage.getItem('chatbot_auto_speak') === 'true';
@@ -65,7 +67,7 @@ export function useSpeech() {
   const handleSpeakMessage = useCallback(
     (text, msgId) => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        alert('Text-to-speech is not supported in your browser.');
+        showWarning('Text-to-speech is not supported in your browser.');
         return;
       }
 
@@ -89,7 +91,7 @@ export function useSpeech() {
 
       window.speechSynthesis.speak(utterance);
     },
-    [speakingMsgId, selectedVoice, speechRate, speechPitch]
+    [speakingMsgId, selectedVoice, speechRate, speechPitch, showWarning]
   );
 
   return {

@@ -7,6 +7,7 @@ import {
 } from '../../utils/agentProfiles';
 import { PaperclipIcon, ImageIcon, MicIcon, SendIcon, StopIcon } from '../Icons';
 import { generateId } from '../../utils/id';
+import { useToast } from '../../hooks/useToast';
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
@@ -47,6 +48,7 @@ export function ChatInput({
   deepResearch = false,
   onToggleDeepResearch
 }) {
+  const { showWarning, showError } = useToast();
   const [inputText, setInputText] = useState('');
   const [attachments, setAttachments] = useState([]);
   const [isDragging, setIsDragging] = useState(false);
@@ -94,7 +96,7 @@ export function ChatInput({
   const toggleListening = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      alert('Speech recognition is not supported in your browser. Please use Chrome, Edge, Safari, or Brave.');
+      showWarning('Speech recognition is not supported in your browser. Please use Chrome, Edge, Safari, or Brave.');
       return;
     }
     if (isListening) {
@@ -123,7 +125,7 @@ export function ChatInput({
         console.warn('Speech recognition error:', event.error);
         setIsListening(false);
         if (event.error === 'not-allowed') {
-          alert('Microphone permission was denied. Please enable microphone access in browser settings.');
+          showError('Microphone permission was denied. Please enable microphone access in browser settings.');
         }
       };
       recognition.onend = () => {
@@ -143,7 +145,7 @@ export function ChatInput({
   const processFiles = (files) => {
     files.forEach((file) => {
       if (file.size > MAX_ATTACHMENT_BYTES) {
-        alert(`File "${file.name}" exceeds the 10 MB size limit.`);
+        showError(`File "${file.name}" exceeds the 10 MB size limit.`);
         return;
       }
       const reader = new FileReader();

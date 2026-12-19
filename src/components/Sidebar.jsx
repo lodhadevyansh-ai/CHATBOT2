@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useToast } from '../hooks/useToast';
 import './Sidebar.css';
 import { EditIcon, ClearIcon, TrashIcon, SearchIcon, PlusIcon, MessageSquareIcon, SunIcon, MoonIcon, MonitorIcon, PaletteIcon, LogOutIcon } from './Icons';
 import { socketManager } from '../socket';
@@ -30,6 +31,7 @@ export function Sidebar({
   onOpenDeleteAccount,
   onOpenAuth
 }) {
+  const { requestConfirm } = useToast();
   const [editingConvId, setEditingConvId] = useState(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
@@ -111,18 +113,34 @@ export function Sidebar({
     }
   };
 
-  const handleDelete = (e, convId) => {
+  const handleDelete = async (e, convId) => {
     e.stopPropagation();
-    if (window.confirm('Are you sure you want to delete this conversation?')) {
-      if (onDeleteConversation) onDeleteConversation(convId);
-    }
+    await requestConfirm({
+      title: 'Delete Conversation',
+      description: 'Are you sure you want to delete this conversation and its messages? This action cannot be undone.',
+      confirmLabel: 'Delete Conversation',
+      destructive: true,
+      onConfirm: async () => {
+        if (onDeleteConversation) {
+          await onDeleteConversation(convId);
+        }
+      }
+    });
   };
 
-  const handleClearAll = (e) => {
+  const handleClearAll = async (e) => {
     e.stopPropagation();
-    if (window.confirm('Are you sure you want to clear ALL chat conversations? This action cannot be undone.')) {
-      if (onClearAllConversations) onClearAllConversations();
-    }
+    await requestConfirm({
+      title: 'Clear All Conversations',
+      description: 'Are you sure you want to delete all saved chat conversations? This action cannot be undone.',
+      confirmLabel: 'Clear All',
+      destructive: true,
+      onConfirm: async () => {
+        if (onClearAllConversations) {
+          await onClearAllConversations();
+        }
+      }
+    });
   };
 
   const formatDate = (isoString) => {

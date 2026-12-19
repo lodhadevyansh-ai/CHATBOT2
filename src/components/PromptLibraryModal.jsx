@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { DEFAULT_PROMPT_EXAMPLES } from '../constants/prompts';
+import { useToast } from '../hooks/useToast';
 import { Modal } from './ui/Modal';
 import './PromptLibraryModal.css';
 import { EditIcon, TrashIcon, SparklesIcon, BookmarkIcon, PlusIcon, MonitorIcon } from './Icons';
@@ -7,6 +8,7 @@ import { EditIcon, TrashIcon, SparklesIcon, BookmarkIcon, PlusIcon, MonitorIcon 
 export { DEFAULT_PROMPT_EXAMPLES };
 
 export function PromptLibraryModal({ isOpen, onClose, onSelectPrompt }) {
+  const { showSuccess, requestConfirm } = useToast();
   const [activeTab, setActiveTab] = useState('examples'); // 'examples' | 'custom' | 'create'
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -112,12 +114,19 @@ export function PromptLibraryModal({ isOpen, onClose, onSelectPrompt }) {
     setEditingCustomId(null);
   };
 
-  const handleDeleteCustomPrompt = (id, e) => {
+  const handleDeleteCustomPrompt = async (id, e) => {
     e.stopPropagation();
-    if (window.confirm('Delete this saved prompt?')) {
-      setCustomPrompts(customPrompts.filter(p => p.id !== id));
-      setFavorites(favorites.filter(fId => fId !== id));
-    }
+    await requestConfirm({
+      title: 'Delete Saved Prompt',
+      description: 'Remove this saved custom prompt from this browser? This action cannot be undone.',
+      confirmLabel: 'Delete Prompt',
+      destructive: true,
+      onConfirm: () => {
+        setCustomPrompts((prev) => prev.filter((p) => p.id !== id));
+        setFavorites((prev) => prev.filter((fId) => fId !== id));
+        showSuccess('Saved prompt removed from this browser.');
+      }
+    });
   };
 
   const filterPrompts = (items) => {

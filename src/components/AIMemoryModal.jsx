@@ -103,7 +103,7 @@ export function AIMemoryModal({
           <h2 id="memory-modal-title" className="memory-modal-title">🧠 AI Memory</h2>
           <div className={`mongo-status-badge ${isConnected ? 'connected' : 'offline'}`} title={mongoStatus.statusMessage || ''}>
             <span className="status-dot-indicator"></span>
-            <span>{isConnected ? 'MongoDB Connected' : 'Local DB Sync Mode'}</span>
+            <span>{isConnected ? 'MongoDB Connected' : 'Database Unavailable'}</span>
           </div>
         </div>
         <button type="button" className="memory-modal-close-btn" onClick={onClose} title="Close" aria-label="Close AI memory dialog">

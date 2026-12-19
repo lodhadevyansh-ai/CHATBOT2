@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { api } from '../api/client';
+import { useToast } from './useToast';
+import { normalizeUiError } from '../utils/uiFeedback';
 
 export function useConversations({ token, onAbortActiveStream = null, onStopSpeech = null } = {}) {
+  const { showSuccess, showError, requestConfirm } = useToast();
   const [chatMessages, setChatMessages] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [activeConvId, setActiveConvId] = useState(null);
@@ -125,36 +128,57 @@ export function useConversations({ token, onAbortActiveStream = null, onStopSpee
           handleNewChat();
         }
         fetchConversations(token, searchQuery);
+        showSuccess('Conversation deleted.');
       } catch (err) {
         console.error('Failed to delete conversation', err);
+        const msg = normalizeUiError(err, 'Failed to delete conversation.');
+        if (msg) showError(msg);
+        throw err;
       }
     },
-    [token, activeConvId, searchQuery, handleNewChat, fetchConversations]
+    [token, activeConvId, searchQuery, handleNewChat, fetchConversations, showSuccess, showError]
   );
 
-  const handleClearCurrentChat = useCallback(() => {
+  const handleClearCurrentChat = useCallback(async () => {
     if (chatMessages.length === 0 && !activeConvId) return;
-    if (window.confirm('Are you sure you want to clear current chat messages?')) {
-      if (activeConvId && token) {
-        handleDeleteConversation(activeConvId);
-      } else {
-        handleNewChat();
+    await requestConfirm({
+      title: 'Clear Current Chat',
+      description: activeConvId && token
+        ? 'Delete this conversation and its persisted messages? This action cannot be undone.'
+        : 'Clear the current chat messages from the screen?',
+      confirmLabel: 'Clear Chat',
+      destructive: true,
+      onConfirm: async () => {
+        if (activeConvId && token) {
+          await handleDeleteConversation(activeConvId);
+        } else {
+          handleNewChat();
+          showSuccess('Chat cleared.');
+        }
       }
-    }
-  }, [chatMessages.length, activeConvId, token, handleDeleteConversation, handleNewChat]);
+    });
+  }, [chatMessages.length, activeConvId, token, requestConfirm, handleDeleteConversation, handleNewChat, showSuccess]);
 
   const handleClearAllConversations = useCallback(async () => {
-    handleNewChat();
-    setConversations([]);
     if (token) {
       try {
         await api.delete('/api/chat/conversations', { token });
+        handleNewChat();
+        setConversations([]);
         fetchConversations(token, searchQuery);
+        showSuccess('All conversations deleted.');
       } catch (err) {
         console.error('Failed to clear all conversations:', err);
+        const msg = normalizeUiError(err, 'Failed to clear conversations.');
+        if (msg) showError(msg);
+        throw err;
       }
+    } else {
+      handleNewChat();
+      setConversations([]);
+      showSuccess('Chat cleared.');
     }
-  }, [token, searchQuery, handleNewChat, fetchConversations]);
+  }, [token, searchQuery, handleNewChat, fetchConversations, showSuccess, showError]);
 
   return {
     chatMessages,

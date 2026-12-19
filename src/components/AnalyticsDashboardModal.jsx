@@ -1,10 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { api } from '../api/client';
+import { useToast } from '../hooks/useToast';
+import { normalizeUiError } from '../utils/uiFeedback';
 import { Modal } from './ui/Modal';
 import './AnalyticsDashboardModal.css';
 import { TrashIcon } from './Icons';
 
 export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
+  const { showSuccess, showError, requestConfirm } = useToast();
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'admin'
   const [timeRange, setTimeRange] = useState('all'); // 'today' | '7days' | '30days' | 'all'
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -64,25 +67,30 @@ export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
+      showSuccess(`Analytics exported as ${format.toUpperCase()}.`);
     } catch (err) {
-      alert('Failed to export analytics: ' + err.message);
+      const msg = normalizeUiError(err, 'Failed to export analytics.');
+      if (msg) showError(msg);
     }
   };
 
   const handleResetAnalytics = async () => {
-    if (!window.confirm('Are you sure you want to reset all analytics counters? This action cannot be undone.')) {
-      return;
-    }
-    try {
-      const json = await api.post('/api/analytics/reset', undefined, { token: token || undefined });
-      if (json?.success) {
-        setResetMessage('Analytics metrics reset successfully!');
+    await requestConfirm({
+      title: 'Reset Analytics Counters',
+      description: 'Are you sure you want to reset all analytics counters? This action cannot be undone.',
+      confirmLabel: 'Reset Analytics',
+      destructive: true,
+      onConfirm: async () => {
+        const json = await api.post('/api/analytics/reset', undefined, { token: token || undefined });
+        if (!json?.success) {
+          throw new Error('Server did not confirm analytics reset.');
+        }
+        setResetMessage('Analytics metrics reset successfully.');
         setTimeout(() => setResetMessage(null), 4000);
+        showSuccess('Analytics counters reset.');
         fetchAnalytics();
       }
-    } catch (err) {
-      alert('Failed to reset analytics: ' + err.message);
-    }
+    });
   };
 
   if (!isOpen) return null;

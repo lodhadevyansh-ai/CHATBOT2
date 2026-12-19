@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { AuthProvider } from './context/AuthContext';
+import { ToastProvider } from './context/ToastContext';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { BREAKPOINTS, isMobileViewportWidth, getInitialSidebarOpen } from './utils/responsiveLayout';
 import { useAuth } from './hooks/useAuth';
 import { useConversations } from './hooks/useConversations';
@@ -118,7 +120,8 @@ function AppContent() {
   return (
     <div className="app-root">
       <div className="main-layout-wrapper">
-        <Sidebar
+        <ErrorBoundary sectionName="Sidebar">
+          <Sidebar
           conversations={conversationsState.conversations}
           activeConvId={conversationsState.activeConvId}
           onSelectConversation={conversationsState.handleSelectConversation}
@@ -144,7 +147,8 @@ function AppContent() {
           onlineUsers={socket.onlineUsers}
           onlineCount={socket.onlineCount}
           onOpenRealTimeModal={() => setIsRealTimeModalOpen(true)}
-        />
+          />
+        </ErrorBoundary>
 
         <div className="chat-viewport">
           <Header
@@ -200,7 +204,8 @@ function AppContent() {
 
           {!isBottom && <ChatInput {...chatInputProps} />}
 
-          <ChatMessages
+          <ErrorBoundary sectionName="Chat" onReset={conversationsState.handleNewChat}>
+            <ChatMessages
             chatMessages={conversationsState.chatMessages}
             user={auth.user}
             onOpenAuth={auth.openAuthModal}
@@ -224,7 +229,8 @@ function AppContent() {
             onEditAndResend={chatStream.handleEditAndResend}
             onConfirmationDecision={chatStream.handleConfirmationDecision}
             isLoading={chatStream.isLoading}
-          />
+            />
+          </ErrorBoundary>
 
           {isBottom && <ChatInput {...chatInputProps} />}
 
@@ -273,9 +279,13 @@ function AppContent() {
 
 export function App() {
   return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
+    <ErrorBoundary sectionName="Application">
+      <ToastProvider>
+        <AuthProvider>
+          <AppContent />
+        </AuthProvider>
+      </ToastProvider>
+    </ErrorBoundary>
   );
 }
 
