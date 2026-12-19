@@ -10,6 +10,7 @@ import { MultiLanguageModal } from '../MultiLanguageModal';
 import { AnalyticsDashboardModal } from '../AnalyticsDashboardModal';
 import { DocumentLibrary } from '../DocumentLibrary';
 import { GlobalSearchModal } from '../GlobalSearchModal';
+import { isAdminUser } from '../../utils/analyticsView';
 
 export function AppModals({
   auth,
@@ -120,6 +121,7 @@ export function AppModals({
         isOpen={modals.isAnalyticsModalOpen}
         onClose={() => modals.setIsAnalyticsModalOpen(false)}
         token={auth.token}
+        user={auth.user}
       />
 
       <DocumentLibrary
@@ -149,7 +151,7 @@ export function AppModals({
           else if (cmd === '/memory') modals.setIsMemoryModalOpen(true);
           else if (cmd === '/voice') modals.setIsVoiceModalOpen(true);
           else if (cmd === '/prompt') modals.setIsPromptModalOpen(true);
-          else if (cmd === '/analytics') modals.setIsAnalyticsModalOpen(true);
+          else if (cmd === '/analytics' && isAdminUser(auth.user)) modals.setIsAnalyticsModalOpen(true);
           else if (cmd === '/clear') conversationsState.handleClearCurrentChat();
           else if (!chatStream.isLoading) chatStream.handleSendMessage(`${cmdStr} `, []);
           modals.setIsSearchModalOpen(false);

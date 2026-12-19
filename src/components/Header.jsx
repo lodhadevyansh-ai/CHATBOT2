@@ -7,6 +7,7 @@ import {
   formatModelCapabilities,
   getModelAvailabilityReason
 } from '../utils/modelsApi';
+import { isAdminUser } from '../utils/analyticsView';
 import './Header.css';
 import {
   ClearIcon,
@@ -403,15 +404,17 @@ export function Header({
             <span>Docs</span>
           </button>
 
-          <button
-            type="button"
-            className="btn-header-action"
-            onClick={onOpenAnalytics}
-            title="Analytics Dashboard"
-          >
-            <AnalyticsIcon size={14} />
-            <span>Analytics</span>
-          </button>
+          {isAdminUser(user) && (
+            <button
+              type="button"
+              className="btn-header-action"
+              onClick={onOpenAnalytics}
+              title="Admin Analytics Dashboard"
+            >
+              <AnalyticsIcon size={14} />
+              <span>Analytics</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -486,13 +489,15 @@ export function Header({
               >
                 <PromptIcon size={14} /> <span>Docs</span>
               </button>
-              <button
-                type="button"
-                className="overflow-dropdown-item"
-                onClick={() => { onOpenAnalytics(); setIsMoreMenuOpen(false); }}
-              >
-                <AnalyticsIcon size={14} /> <span>Analytics</span>
-              </button>
+              {isAdminUser(user) && (
+                <button
+                  type="button"
+                  className="overflow-dropdown-item"
+                  onClick={() => { onOpenAnalytics(); setIsMoreMenuOpen(false); }}
+                >
+                  <AnalyticsIcon size={14} /> <span>Analytics</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="overflow-dropdown-item"

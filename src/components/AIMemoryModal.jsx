@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useToast } from '../hooks/useToast';
 import { Modal } from './ui/Modal';
 import './AIMemoryModal.css';
 import { ClearIcon, TrashIcon } from './Icons';
@@ -20,9 +21,11 @@ export function AIMemoryModal({
   onRejectPendingMemory,
   confirmingMemoryId = null
 }) {
+  const { showSuccess, requestConfirm } = useToast();
   const [newKey, setNewKey] = useState('');
   const [newVal, setNewVal] = useState('');
   const [newCategory, setNewCategory] = useState('fact');
+  const [memorySearch, setMemorySearch] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [editVal, setEditVal] = useState('');
   const [editCategory, setEditCategory] = useState('fact');
@@ -214,8 +217,30 @@ export function AIMemoryModal({
                 🧠 No memories stored yet! Type something like <strong>&quot;My name is Devyansh&quot;</strong> in chat or add a fact manually above.
               </div>
             ) : (
+              <>
+              <div style={{ marginBottom: '10px' }}>
+                <input
+                  type="search"
+                  className="memory-input-val"
+                  style={{ width: '100%' }}
+                  aria-label="Search stored memories"
+                  placeholder="Filter memories by key, value, or category..."
+                  value={memorySearch}
+                  onChange={(e) => setMemorySearch(e.target.value)}
+                />
+              </div>
               <div className="memory-items-grid">
-                {memories.map((m) => {
+                {memories
+                  .filter((m) => {
+                    const q = memorySearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      String(m.key || '').toLowerCase().includes(q) ||
+                      String(m.value || '').toLowerCase().includes(q) ||
+                      String(m.category || '').toLowerCase().includes(q)
+                    );
+                  })
+                  .map((m) => {
                   const isEditing = editingId === m.id;
                   const isSaving = savingEditId === m.id;
                   return (
@@ -291,7 +316,20 @@ export function AIMemoryModal({
                           <button
                             type="button"
                             className="btn-delete-memory-item"
-                            onClick={() => onDeleteMemory && onDeleteMemory(m.id || m.key)}
+                            onClick={() =>
+                              requestConfirm({
+                                title: 'Delete Memory',
+                                description: `Delete memory "${m.key}"? This action cannot be undone.`,
+                                confirmLabel: 'Delete Memory',
+                                destructive: true,
+                                onConfirm: async () => {
+                                  if (onDeleteMemory) {
+                                    await onDeleteMemory(m.id || m.key);
+                                    showSuccess(`Memory "${m.key}" deleted.`);
+                                  }
+                                }
+                              })
+                            }
                             title="Delete Memory"
                           >
                             <TrashIcon size={14} />
@@ -303,6 +341,7 @@ export function AIMemoryModal({
                   );
                 })}
               </div>
+              </>
             )}
 
             {pagination && pagination.totalPages > 1 && (
@@ -336,7 +375,20 @@ export function AIMemoryModal({
             <button
               type="button"
               className="btn-clear-all-memory"
-              onClick={onClearAllMemories}
+              onClick={() =>
+                requestConfirm({
+                  title: 'Clear All Memories',
+                  description: 'Delete all stored memories for your account? This action cannot be undone.',
+                  confirmLabel: 'Clear All',
+                  destructive: true,
+                  onConfirm: async () => {
+                    if (onClearAllMemories) {
+                      await onClearAllMemories();
+                      showSuccess('All memories cleared.');
+                    }
+                  }
+                })
+              }
             >
               <ClearIcon size={14} />
               <span>Clear All Memory</span>

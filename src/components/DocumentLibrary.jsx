@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../api/client';
+import { useToast } from '../hooks/useToast';
+import { normalizeUiError } from '../utils/uiFeedback';
 import { Modal } from './ui/Modal';
 import { ClearIcon, PaperclipIcon } from './Icons';
 import './DocumentLibrary.css';
@@ -29,7 +31,9 @@ function formatStatusLabel(status) {
 }
 
 export function DocumentLibrary({ isOpen, onClose, token, activeConversationId = null, onOpenAuth }) {
+  const { showSuccess, showError, requestConfirm } = useToast();
   const [documents, setDocuments] = useState([]);
+  const [docSearch, setDocSearch] = useState('');
   const [pagination, setPagination] = useState({
     page: 1,
     limit: PAGE_LIMIT,
@@ -140,20 +144,31 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
 
   const handleDelete = async (doc) => {
     if (!token || !doc?.id || busyDocId || isUploading) return;
-    setBusyDocId(doc.id);
-    setUploadError(null);
-    setUploadNotice(null);
-    try {
-      await api.delete(`/api/documents/${encodeURIComponent(doc.id)}`, { token });
-      setConfirmDeleteId(null);
-      setUploadNotice(`Deleted "${doc.filename}".`);
-      const nextPage = documents.length === 1 && pagination.page > 1 ? pagination.page - 1 : pagination.page;
-      await Promise.all([fetchDocuments(nextPage), fetchQuota()]);
-    } catch (err) {
-      setUploadError(err?.message || 'Failed to delete document.');
-    } finally {
-      setBusyDocId(null);
-    }
+    await requestConfirm({
+      title: 'Delete Document',
+      description: `Delete "${doc.filename}" and all of its indexed search chunks? This action cannot be undone.`,
+      confirmLabel: 'Delete Document',
+      destructive: true,
+      onConfirm: async () => {
+        setBusyDocId(doc.id);
+        setUploadError(null);
+        setUploadNotice(null);
+        try {
+          await api.delete(`/api/documents/${encodeURIComponent(doc.id)}`, { token });
+          setConfirmDeleteId(null);
+          setUploadNotice(`Deleted "${doc.filename}".`);
+          showSuccess(`Deleted "${doc.filename}".`);
+          const nextPage = documents.length === 1 && pagination.page > 1 ? pagination.page - 1 : pagination.page;
+          await Promise.all([fetchDocuments(nextPage), fetchQuota()]);
+        } catch (err) {
+          const msg = normalizeUiError(err, 'Failed to delete document.');
+          setUploadError(msg || 'Failed to delete document.');
+          throw err;
+        } finally {
+          setBusyDocId(null);
+        }
+      }
+    });
   };
 
   const handleFileChange = async (event) => {
@@ -175,14 +190,25 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
       const data = await api.post(uploadUrl, formData, { token });
 
       const uploadedDoc = data?.document;
-      setUploadNotice(
-        uploadedDoc
-          ? `Ingested "${uploadedDoc.filename}" (${uploadedDoc.chunkCount} chunk${uploadedDoc.chunkCount === 1 ? '' : 's'}).`
-          : 'Document uploaded and ingested.'
-      );
+      const statusMsg =
+        uploadedDoc?.status === 'indexed' || uploadedDoc?.status === 'ready'
+          ? `Indexed "${uploadedDoc.filename}" (${uploadedDoc.chunkCount ?? 0} chunk${uploadedDoc.chunkCount === 1 ? '' : 's'}) and ready for retrieval.`
+          : uploadedDoc?.status === 'failed'
+            ? `Uploaded "${uploadedDoc.filename}", but processing failed.`
+            : uploadedDoc
+              ? `Uploaded "${uploadedDoc.filename}" (status: ${uploadedDoc.status || 'processing'}).`
+              : 'Document uploaded.';
+      setUploadNotice(statusMsg);
+      if (uploadedDoc?.status === 'failed') {
+        showError(statusMsg);
+      } else {
+        showSuccess(statusMsg);
+      }
       await Promise.all([fetchDocuments(1), fetchQuota()]);
     } catch (err) {
-      setUploadError(err?.message || 'Failed to upload document.');
+      const msg = normalizeUiError(err, 'Failed to upload document.');
+      setUploadError(msg || 'Failed to upload document.');
+      if (msg) showError(msg);
       if (err?.status === 422 || err?.status === 500) {
         await Promise.all([fetchDocuments(1), fetchQuota()]);
       }
@@ -259,6 +285,15 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
               >
                 {isLoading ? 'Refreshing...' : 'Refresh'}
               </button>
+              <input
+                type="search"
+                className="doclib-search-input"
+                aria-label="Filter documents by name or status"
+                placeholder="Filter documents..."
+                value={docSearch}
+                onChange={(e) => setDocSearch(e.target.value)}
+                style={{ flex: 1, minWidth: '140px', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border-strong)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.84rem' }}
+              />
               <span className="doclib-count">
                 {pagination.total} document{pagination.total === 1 ? '' : 's'}
               </span>
@@ -321,7 +356,16 @@ export function DocumentLibrary({ isOpen, onClose, token, activeConversationId =
                   No documents uploaded yet. Upload a PDF, DOCX, TXT, or MD file to get started.
                 </div>
               ) : (
-                documents.map((doc) => (
+                documents
+                  .filter((doc) => {
+                    const q = docSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      String(doc.filename || '').toLowerCase().includes(q) ||
+                      String(doc.status || '').toLowerCase().includes(q)
+                    );
+                  })
+                  .map((doc) => (
                   <div key={doc.id} className="doclib-item">
                     <div className="doclib-item-main">
                       <div className="doclib-item-title-row">
