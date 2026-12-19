@@ -149,9 +149,13 @@ export function Header({
     <header className="app-header">
       <div className="header-left">
         <button
+          type="button"
           className="sidebar-toggle-btn"
           onClick={onToggleSidebar}
           title={isSidebarOpen ? 'Hide Sidebar' : 'Show Sidebar'}
+          aria-label={isSidebarOpen ? 'Hide sidebar navigation' : 'Open sidebar navigation'}
+          aria-expanded={Boolean(isSidebarOpen)}
+          aria-controls="app-sidebar-drawer"
         >
           <MenuIcon size={16} />
         </button>

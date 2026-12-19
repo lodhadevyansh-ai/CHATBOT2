@@ -101,3 +101,14 @@
 .citation-detail-close:hover {
   color: var(--text-primary, #f3f4f6);
 }
+
+@media (max-width: 768px) {
+  .citation-chips-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .citation-detail-header {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}

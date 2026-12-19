@@ -516,3 +516,14 @@
   color: #ffffff;
   font-weight: 400;
 }
+
+@media (max-width: 768px) {
+  .prompt-grid {
+    grid-template-columns: 1fr;
+  }
+  .prompt-tabs-bar,
+  .prompt-category-pills {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
