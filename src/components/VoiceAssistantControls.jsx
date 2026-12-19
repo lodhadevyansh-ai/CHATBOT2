@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../api/client';
+import { Modal } from './ui/Modal';
 import {
   fetchVoiceStatus,
   transcribeAudioRequest,
@@ -258,26 +259,32 @@ export function VoiceAssistantControls({
   };
 
   return (
-    <div className="voice-modal-overlay" onClick={onClose}>
-      <div className="voice-modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="voice-modal-header">
-          <div className="voice-title-group">
-            <span className="voice-modal-icon">🎙️</span>
-            <h3>Voice Assistant Settings</h3>
-          </div>
-          <button className="voice-modal-close" onClick={onClose} title="Close">✕</button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="voice-modal-title"
+      overlayClassName="voice-modal-overlay"
+      containerClassName="voice-modal-card"
+    >
+      <div className="voice-modal-header">
+        <div className="voice-title-group">
+          <span className="voice-modal-icon" aria-hidden="true">🎙️</span>
+          <h3 id="voice-modal-title">Voice Assistant Settings</h3>
         </div>
+        <button type="button" className="voice-modal-close" onClick={onClose} title="Close" aria-label="Close voice settings">✕</button>
+      </div>
 
         <div className="voice-modal-body">
           {/* Speech Engine Selector (Browser Native vs Server-Side) */}
           <div className="voice-setting-group">
             <div className="slider-label-row">
-              <label className="setting-label">Speech Engine</label>
+              <label htmlFor="voice-speech-engine" className="setting-label">Speech Engine</label>
               <span className="slider-value-badge">
                 {modeInfo.activeProvider === 'openai' ? 'Server (OpenAI)' : 'Browser Native'}
               </span>
             </div>
             <select
+              id="voice-speech-engine"
               className="voice-select-dropdown"
               value={preferredProvider}
               onChange={(e) => {
@@ -312,7 +319,7 @@ export function VoiceAssistantControls({
               <label htmlFor="auto-speak-toggle" className="setting-label">Auto-Speak AI Responses</label>
               <span className="setting-desc">Bot automatically reads out responses when received</span>
             </div>
-            <label className="toggle-switch">
+            <span className="toggle-switch">
               <input
                 id="auto-speak-toggle"
                 type="checkbox"
@@ -320,13 +327,14 @@ export function VoiceAssistantControls({
                 onChange={(e) => onToggleAutoSpeak(e.target.checked)}
               />
               <span className="toggle-slider"></span>
-            </label>
+            </span>
           </div>
 
           {/* Browser Voice Selector */}
           <div className="voice-setting-group">
-            <label className="setting-label">Browser Voice Accent / Speaker</label>
+            <label htmlFor="browser-voice-select" className="setting-label">Browser Voice Accent / Speaker</label>
             <select
+              id="browser-voice-select"
               className="voice-select-dropdown"
               value={selectedVoice ? selectedVoice.name : ''}
               onChange={(e) => {
@@ -346,10 +354,11 @@ export function VoiceAssistantControls({
           {/* Speech Rate Slider */}
           <div className="voice-setting-group">
             <div className="slider-label-row">
-              <label className="setting-label">Speech Speed / Rate</label>
+              <label htmlFor="speech-rate-slider" className="setting-label">Speech Speed / Rate</label>
               <span className="slider-value-badge">{speechRate}x</span>
             </div>
             <input
+              id="speech-rate-slider"
               type="range"
               min="0.5"
               max="2"
@@ -363,10 +372,11 @@ export function VoiceAssistantControls({
           {/* Speech Pitch Slider */}
           <div className="voice-setting-group">
             <div className="slider-label-row">
-              <label className="setting-label">Voice Pitch</label>
+              <label htmlFor="speech-pitch-slider" className="setting-label">Voice Pitch</label>
               <span className="slider-value-badge">{speechPitch}</span>
             </div>
             <input
+              id="speech-pitch-slider"
               type="range"
               min="0.5"
               max="1.5"
@@ -380,10 +390,11 @@ export function VoiceAssistantControls({
           {/* Server-Side Speech Controls (when signed in & available) */}
           {token && serverStatus?.available && (
             <div className="voice-setting-group" style={{ borderTop: '1px solid var(--border-color, #2a2a35)', paddingTop: 12 }}>
-              <label className="setting-label">Server-Side Voice &amp; Transcription ({serverStatus.provider})</label>
+              <label htmlFor="server-voice-select" className="setting-label">Server-Side Voice &amp; Transcription ({serverStatus.provider})</label>
 
               <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                 <select
+                  id="server-voice-select"
                   className="voice-select-dropdown"
                   value={serverVoice}
                   onChange={(e) => {
@@ -526,9 +537,8 @@ export function VoiceAssistantControls({
         </div>
 
         <div className="voice-modal-footer">
-          <button className="btn-voice-done" onClick={onClose}>Done</button>
+          <button type="button" className="btn-voice-done" onClick={onClose}>Done</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

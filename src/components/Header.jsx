@@ -641,9 +641,18 @@ export function Header({
                         <div
                           key={acc.user.id || acc.user.email || acc.token || `acc-${idx}`}
                           className="saved-account-item"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => {
                             if (onSwitchAccount) onSwitchAccount(acc);
                             setIsAccountMenuOpen(false);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              if (onSwitchAccount) onSwitchAccount(acc);
+                              setIsAccountMenuOpen(false);
+                            }
                           }}
                           title={`Switch to @${accUsername}`}
                         >

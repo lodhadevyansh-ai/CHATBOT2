@@ -194,7 +194,6 @@ export function ChatMessage({
               onKeyDown={handleEditKeyDown}
               aria-label="Edit message content"
               disabled={isSubmittingEdit}
-              autoFocus
             />
             {hasSubsequentMessages && (
               <div className="user-edit-hint">

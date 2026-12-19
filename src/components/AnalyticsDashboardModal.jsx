@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { api } from '../api/client';
+import { Modal } from './ui/Modal';
 import './AnalyticsDashboardModal.css';
 import { TrashIcon } from './Icons';
 
@@ -125,28 +126,35 @@ export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
   };
 
   return (
-    <div className="analytics-modal-backdrop" onClick={onClose}>
-      <div className="analytics-modal-container" onClick={(e) => e.stopPropagation()}>
-        {/* Header Section */}
-        <div className="analytics-modal-header">
-          <div className="header-title-block">
-            <span className="phase-pill font-mono">Phase 15</span>
-            <h2>📊 Analytics Dashboard & Admin Panel</h2>
-            <p className="subtext">Real-time metrics, command insights, model API performance & user management</p>
-          </div>
-          <div className="header-top-actions">
-            <button
-              className={`refresh-btn ${loading ? 'spinning' : ''}`}
-              onClick={fetchAnalytics}
-              title="Refresh Analytics Data"
-            >
-              🔄 <span className="btn-label">Refresh</span>
-            </button>
-            <button className="analytics-close-btn" onClick={onClose} title="Close Modal">
-              ✕
-            </button>
-          </div>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="analytics-modal-title"
+      describedBy="analytics-modal-subtitle"
+      overlayClassName="analytics-modal-backdrop"
+      containerClassName="analytics-modal-container"
+    >
+      {/* Header Section */}
+      <div className="analytics-modal-header">
+        <div className="header-title-block">
+          <span className="phase-pill font-mono">Phase 15</span>
+          <h2 id="analytics-modal-title">📊 Analytics Dashboard &amp; Admin Panel</h2>
+          <p id="analytics-modal-subtitle" className="subtext">Real-time metrics, command insights, model API performance &amp; user management</p>
         </div>
+        <div className="header-top-actions">
+          <button
+            type="button"
+            className={`refresh-btn ${loading ? 'spinning' : ''}`}
+            onClick={fetchAnalytics}
+            title="Refresh Analytics Data"
+          >
+            🔄 <span className="btn-label">Refresh</span>
+          </button>
+          <button type="button" className="analytics-close-btn" onClick={onClose} title="Close Modal" aria-label="Close analytics dashboard">
+            ✕
+          </button>
+        </div>
+      </div>
 
         {/* Navigation & Controls Bar */}
         <div className="analytics-controls-bar">
@@ -495,7 +503,6 @@ export function AnalyticsDashboardModal({ isOpen, onClose, token }) {
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

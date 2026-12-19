@@ -213,9 +213,14 @@ function AppContent() {
           {isBottom && <ChatInput {...chatInputProps} />}
 
           <div className="position-change">
-            <a className="link" onClick={() => setIsBottom((prev) => !prev)}>
+            <button
+              type="button"
+              className="link"
+              style={{ background: 'none', border: 'none', padding: 0, font: 'inherit' }}
+              onClick={() => setIsBottom((prev) => !prev)}
+            >
               {isBottom ? 'Move textbox to top' : 'Move textbox to bottom'}
-            </a>
+            </button>
           </div>
         </div>
       </div>
