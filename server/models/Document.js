@@ -109,6 +109,7 @@ const documentSchema = new mongoose.Schema(
 );
 
 documentSchema.index({ userId: 1, createdAt: -1, _id: -1 });
+documentSchema.index({ userId: 1, status: 1, createdAt: -1, _id: -1 });
 documentSchema.index({ attachmentId: 1 }, { unique: true });
 documentSchema.index({ filename: 'text' });
 

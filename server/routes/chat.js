@@ -1595,14 +1595,46 @@ router.get(
   '/conversations',
   requireAuth,
   validateQuery({
-    search: { type: 'string', maxLength: 200 }
+    search: { type: 'string', maxLength: 200 },
+    limit: { type: 'string', maxLength: 10 },
+    cursor: { type: 'string', maxLength: 80 }
   }),
   async (req, res) => {
     try {
       const searchQuery = req.query.search || '';
+      const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
+      if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
+        return res.status(400).json({ error: 'limit must be an integer between 1 and 100.' });
+      }
+
+      let parsedCursor = null;
+      if (typeof req.query.cursor === 'string' && req.query.cursor.trim()) {
+        const parts = req.query.cursor.trim().split('|');
+        if (parts.length !== 2) {
+          return res.status(400).json({ error: 'Invalid pagination cursor.' });
+        }
+        const tsMs = Number(parts[0]);
+        const idStr = parts[1];
+        if (!Number.isFinite(tsMs) || !mongoose.Types.ObjectId.isValid(idStr)) {
+          return res.status(400).json({ error: 'Invalid pagination cursor.' });
+        }
+        parsedCursor = { updatedAt: new Date(tsMs), id: new mongoose.Types.ObjectId(idStr) };
+      }
+
       if (isMongoConnected()) {
-        const docs = await ConversationRepo.listByUser(req.user.id, { search: searchQuery });
-        return res.json({ conversations: docs.map(formatConversationSummary) });
+        const page = await ConversationRepo.listPaginatedByUser(req.user.id, {
+          search: searchQuery,
+          limit: rawLimit,
+          cursor: parsedCursor
+        });
+        return res.json({
+          conversations: page.items.map(formatConversationSummary),
+          pagination: {
+            limit: page.limit,
+            hasMore: page.hasMore,
+            nextCursor: page.nextCursor
+          }
+        });
       }
       if (config.jsonReadFallback) {
         const legacyConvs = jsonReadFallback.getConversationsByUser(req.user.id, searchQuery);
@@ -1644,6 +1676,10 @@ router.post(
 
 router.get('/conversations/:id', requireAuth, async (req, res) => {
   try {
+    const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : 200;
+    if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 200) {
+      return res.status(400).json({ error: 'limit must be an integer between 1 and 200.' });
+    }
     if (isMongoConnected()) {
       if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
         return res.status(404).json({ error: 'Conversation not found.' });
@@ -1652,9 +1688,24 @@ router.get('/conversations/:id', requireAuth, async (req, res) => {
       if (!conv) {
         return res.status(404).json({ error: 'Conversation not found.' });
       }
-      const messages = await MessageRepo.listByConversationForUser(conv._id, req.user.id);
-      const userAtts = await AttachmentRepo.listByUser(req.user.id, { limit: 200 });
-      const attMap = new Map(userAtts.map((a) => [a._id.toString(), a]));
+      const messages = await MessageRepo.listByConversationForUser(conv._id, req.user.id, { limit: rawLimit });
+
+      // Fetch ONLY attachments actually referenced by these messages (0 DB round trips for text-only chats)
+      const referencedAttIds = [];
+      for (const m of messages) {
+        if (Array.isArray(m.attachmentIds) && m.attachmentIds.length > 0) {
+          for (const attId of m.attachmentIds) {
+            referencedAttIds.push(attId);
+          }
+        }
+      }
+      const attMap = new Map();
+      if (referencedAttIds.length > 0) {
+        const referencedAtts = await AttachmentRepo.findByIdsForUser(referencedAttIds, req.user.id);
+        for (const a of referencedAtts) {
+          attMap.set(a._id.toString(), a);
+        }
+      }
 
       return res.json({
         conversation: {

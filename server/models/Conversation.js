@@ -42,7 +42,7 @@ const conversationSchema = new mongoose.Schema(
   }
 );
 
-conversationSchema.index({ userId: 1, updatedAt: -1 });
+conversationSchema.index({ userId: 1, updatedAt: -1, _id: -1 });
 conversationSchema.index({ title: 'text' });
 conversationSchema.index({ legacyId: 1 }, { unique: true, sparse: true });
 

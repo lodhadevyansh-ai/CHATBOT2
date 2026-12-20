@@ -31,15 +31,52 @@ export const ConversationRepo = {
 
   async listByUser(userId, { search = '', limit = 50, skip = 0 } = {}) {
     if (!userId) return [];
+    const safeLimit = Math.max(1, Math.min(100, Number.isInteger(limit) ? limit : 50));
+    const safeSkip = Math.max(0, Number.isInteger(skip) ? skip : 0);
     const filter = { userId };
     if (typeof search === 'string' && search.trim()) {
       filter.$text = mongoose.trusted({ $search: search.trim() });
     }
     return Conversation.find(filter)
-      .sort({ updatedAt: -1 })
-      .skip(skip)
-      .limit(limit)
+      .sort({ updatedAt: -1, _id: -1 })
+      .skip(safeSkip)
+      .limit(safeLimit)
       .lean();
+  },
+
+  /**
+   * Cursor-based pagination for user conversations using stable { updatedAt: -1, _id: -1 } ordering.
+   * Handles duplicate timestamps deterministically via _id tie-breaking.
+   */
+  async listPaginatedByUser(userId, { search = '', limit = 50, cursor = null } = {}) {
+    if (!userId) return { items: [], hasMore: false, nextCursor: null, limit: 50 };
+    const safeLimit = Math.max(1, Math.min(100, Number.isInteger(limit) ? limit : 50));
+    const filter = { userId };
+    if (typeof search === 'string' && search.trim()) {
+      filter.$text = mongoose.trusted({ $search: search.trim() });
+    }
+
+    if (cursor && typeof cursor === 'object' && cursor.updatedAt instanceof Date && cursor.id) {
+      filter.$or = [
+        { updatedAt: mongoose.trusted({ $lt: cursor.updatedAt }) },
+        { updatedAt: cursor.updatedAt, _id: mongoose.trusted({ $lt: cursor.id }) }
+      ];
+    }
+
+    const docs = await Conversation.find(filter)
+      .sort({ updatedAt: -1, _id: -1 })
+      .limit(safeLimit + 1)
+      .lean();
+
+    const hasMore = docs.length > safeLimit;
+    const items = hasMore ? docs.slice(0, safeLimit) : docs;
+    const last = items[items.length - 1];
+    const nextCursor =
+      hasMore && last
+        ? `${new Date(last.updatedAt).getTime()}|${last._id.toString()}`
+        : null;
+
+    return { items, hasMore, nextCursor, limit: safeLimit };
   },
 
   async renameForUser(conversationId, userId, newTitle, options = {}) {

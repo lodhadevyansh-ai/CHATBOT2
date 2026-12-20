@@ -49,6 +49,25 @@ export const AttachmentRepo = {
     return Attachment.findOne({ _id: attachmentId, userId }).lean();
   },
 
+  async findByIdsForUser(attachmentIds = [], userId) {
+    if (!userId || !Array.isArray(attachmentIds) || attachmentIds.length === 0) return [];
+    const uniqueObjectIds = [];
+    const seen = new Set();
+    for (const rawId of attachmentIds) {
+      const str = String(rawId || '').trim();
+      if (!str || seen.has(str) || !mongoose.Types.ObjectId.isValid(str)) continue;
+      seen.add(str);
+      uniqueObjectIds.push(new mongoose.Types.ObjectId(str));
+    }
+    if (uniqueObjectIds.length === 0) return [];
+    return Attachment.find({
+      _id: mongoose.trusted({ $in: uniqueObjectIds }),
+      userId
+    })
+      .select('_id name mimeType size')
+      .lean();
+  },
+
   async readBytesForUser(attachmentId, userId) {
     const meta = await this.findByIdForUser(attachmentId, userId);
     if (!meta) return null;
