@@ -400,7 +400,7 @@ Establish automated quality gates, observability and reproducible deployment.
 
 | # | Task | Fixes | Priority | Depends on |
 |---|---|---|---|---|
-| 7.1 [ ] | Consolidate test tooling (Vitest, Supertest, mongodb-memory-server, RTL, Playwright); scripts `test`, `test:ci`, `lint`, `build`; coverage report | TS-01 | P1 | Phase 1A |
+| 7.1 [x] | ✅ Consolidated test tooling: Vitest 5 (`vitest.config.js` + `@vitest/coverage-v8`), Supertest (`tests/helpers/supertestApp.js`), `mongodb-memory-server` (`tests/helpers/mongoMemory.js`), React Testing Library (`tests/vitest/renderWithProviders.jsx`, `uiComponents.test.jsx`), Playwright (`playwright.config.js`, `tests/e2e/smoke.spec.js`), unified `npm test`/`test:ci`/`test:coverage`/`test:e2e` preserving all Phase 1–6 `node:test` suites (`docs/PHASE_7_1_IMPLEMENTATION_REPORT.md`, 7/7 Vitest, 1/1 Playwright E2E, 0 lint errors, clean Vite build) | TS-01 | P1 | Phase 1A |
 | 7.2 [ ] | Security regression suite (auth matrix, injection, rate limit, socket isolation, upload limits) running in CI | SEC-* | P1 | Phase 1 |
 | 7.3 [ ] | AI provider mocks (HTTP-level) and fixture-based E2E for chat/RAG/tools; deterministic, no paid calls | AI testing | P1 | Phases 2–4 |
 | 7.4 [ ] | Structured logging (pino) with redaction, request ids, log levels; remove prompt logging | SEC-20, MT-03 | P1 | Phase 1B |
