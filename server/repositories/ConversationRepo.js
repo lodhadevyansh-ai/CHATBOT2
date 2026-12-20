@@ -33,7 +33,7 @@ export const ConversationRepo = {
     if (!userId) return [];
     const filter = { userId };
     if (typeof search === 'string' && search.trim()) {
-      filter.$text = { $search: search.trim() };
+      filter.$text = mongoose.trusted({ $search: search.trim() });
     }
     return Conversation.find(filter)
       .sort({ updatedAt: -1 })

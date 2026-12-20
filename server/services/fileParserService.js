@@ -334,6 +334,19 @@ export function validateDocumentUpload({
     );
   }
 
+  const normalizedMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  const isGenericMime =
+    !normalizedMime ||
+    normalizedMime === 'application/octet-stream' ||
+    normalizedMime === 'binary/octet-stream';
+  if (!isGenericMime && !SUPPORTED_DOCUMENT_FORMATS[format].mimeTypes.includes(normalizedMime)) {
+    throw createDocumentError(
+      'MIME_TYPE_MISMATCH',
+      `Declared MIME type "${normalizedMime}" does not match the expected format (${format}).`,
+      400
+    );
+  }
+
   if (format === 'pdf') {
     if (!hasPdfMagicBytes(buffer)) {
       throw createDocumentError(
