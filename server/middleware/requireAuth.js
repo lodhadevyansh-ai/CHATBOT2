@@ -3,6 +3,7 @@ import { config } from '../config/index.js';
 import { isMongoConnected } from '../db/mongo.js';
 import { UserRepo } from '../repositories/UserRepo.js';
 import { jsonReadFallback } from '../db/jsonFallback.js';
+import { setRequestContextUser } from '../utils/logger.js';
 
 export function extractBearerToken(req) {
   const authHeader = req.headers?.authorization;
@@ -71,6 +72,7 @@ export async function requireAuth(req, res, next) {
     }
     req.user = result.user;
     req.isGuest = false;
+    setRequestContextUser(result.user.id);
     return next();
   } catch (err) {
     return next(err);

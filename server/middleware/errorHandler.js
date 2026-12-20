@@ -1,6 +1,11 @@
+import { createComponentLogger } from '../utils/logger.js';
+
+const errLog = createComponentLogger('error-handler');
+
 /**
  * Centralized Express error handler.
- * Never leaks internal error messages or stack traces on 500 responses.
+ * Logs structured, redacted server errors with requestId and never leaks
+ * internal error messages or stack traces on 500 HTTP responses.
  */
 // eslint-disable-next-line no-unused-vars
 export function errorHandler(err, req, res, next) {
@@ -20,8 +25,23 @@ export function errorHandler(err, req, res, next) {
     ? err.status
     : 500;
 
+  const rawUrl = req?.originalUrl || req?.url || '/';
+  const qIdx = rawUrl.indexOf('?');
+  const safePath = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+
   if (status >= 500) {
-    console.error('[Server Error]', err?.message || err);
+    errLog.error(
+      {
+        event: 'unhandled_http_error',
+        requestId: req?.requestId,
+        method: req?.method,
+        path: safePath,
+        statusCode: status,
+        userId: req?.user?.id,
+        err
+      },
+      'Unhandled server error'
+    );
     return res.status(500).json({ error: 'Internal server error.' });
   }
 

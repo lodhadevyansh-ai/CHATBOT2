@@ -30,6 +30,9 @@ import {
 import { retrieveChatDocumentContext } from '../rag/chatRetrievalService.js';
 import { buildCitationRegistry, validateCitations } from '../rag/citations.js';
 import { config } from '../config/index.js';
+import { createComponentLogger } from '../utils/logger.js';
+
+const aiLog = createComponentLogger('ai-service');
 
 /**
  * Shared generation helper using centralized contextBuilder (Phase 2.3)
@@ -139,10 +142,10 @@ export function isCurrentInfoQuery(prompt, history = []) {
   if (yearMatch) {
     const explicitYear = parseInt(yearMatch[1], 10);
     if (explicitYear < currentYear) {
-      console.log(`[CurrentQueryDetection] prompt="${raw}" -> current=false (reason="historical_year_${explicitYear}")`);
+      aiLog.debug({ event: 'current_query_detection', current: false, reason: `historical_year_${explicitYear}` }, 'Query classified as non-current');
       return false;
     } else if (explicitYear > currentYear) {
-      console.log(`[CurrentQueryDetection] prompt="${raw}" -> current=false (reason="future_year_${explicitYear}")`);
+      aiLog.debug({ event: 'current_query_detection', current: false, reason: `future_year_${explicitYear}` }, 'Query classified as non-current');
       return false;
     }
   }
@@ -158,7 +161,7 @@ export function isCurrentInfoQuery(prompt, history = []) {
 
   for (const pattern of staticExclusionPatterns) {
     if (pattern.test(p) && !hasStrongTemporalMarker && !hasNewsKeyword) {
-      console.log(`[CurrentQueryDetection] prompt="${raw}" -> current=false (reason="static_concept_exclusion")`);
+      aiLog.debug({ event: 'current_query_detection', current: false, reason: 'static_concept_exclusion' }, 'Query classified as non-current');
       return false;
     }
   }
@@ -173,7 +176,7 @@ export function isCurrentInfoQuery(prompt, history = []) {
 
   for (const rx of sportsEventPatterns) {
     if (rx.test(p)) {
-      console.log(`[CurrentQueryDetection] prompt="${raw}" -> current=true (reason="sports_event_winner_intent")`);
+      aiLog.debug({ event: 'current_query_detection', current: true, reason: 'sports_event_winner_intent' }, 'Query classified as current');
       return true;
     }
   }
@@ -190,7 +193,7 @@ export function isCurrentInfoQuery(prompt, history = []) {
 
   for (const rx of currentStatusPatterns) {
     if (rx.test(p)) {
-      console.log(`[CurrentQueryDetection] prompt="${raw}" -> current=true (reason="current_status_intent")`);
+      aiLog.debug({ event: 'current_query_detection', current: true, reason: 'current_status_intent' }, 'Query classified as current');
       return true;
     }
   }
@@ -209,7 +212,7 @@ export function isCurrentInfoQuery(prompt, history = []) {
 
   for (const rx of broadNewsPatterns) {
     if (rx.test(p)) {
-      console.log(`[CurrentQueryDetection] prompt="${raw}" -> current=true (reason="broad_realtime_news_pattern")`);
+      aiLog.debug({ event: 'current_query_detection', current: true, reason: 'broad_realtime_news_pattern' }, 'Query classified as current');
       return true;
     }
   }
@@ -234,7 +237,7 @@ export function isCurrentInfoQuery(prompt, history = []) {
   const hasEvent = eventSignals.some(s => p.includes(s));
 
   if (hasTemporal && hasEvent) {
-    console.log(`[CurrentQueryDetection] prompt="${raw}" -> current=true (reason="temporal_and_event_combination")`);
+    aiLog.debug({ event: 'current_query_detection', current: true, reason: 'temporal_and_event_combination' }, 'Query classified as current');
     return true;
   }
 
@@ -257,14 +260,14 @@ export function isCurrentInfoQuery(prompt, history = []) {
 
       for (const rx of followUpSignals) {
         if (rx.test(p)) {
-          console.log(`[CurrentQueryDetection] prompt="${raw}" -> current=true (reason="conversational_history_followup_context")`);
+          aiLog.debug({ event: 'current_query_detection', current: true, reason: 'conversational_history_followup_context' }, 'Query classified as current');
           return true;
         }
       }
     }
   }
 
-  console.log(`[CurrentQueryDetection] prompt="${raw}" -> current=false (reason="no_realtime_signal")`);
+  aiLog.debug({ event: 'current_query_detection', current: false, reason: 'no_realtime_signal' }, 'Query classified as non-current');
   return false;
 }
 
@@ -403,16 +406,21 @@ export function generateAIResponse(
       throw abortErr;
     }
 
-    console.log(`\n[CHAT DEBUG] prompt: "${prompt}"`);
-    console.log(`[CHAT DEBUG] model: "${modelProvider}"`);
-    console.log(`[CHAT DEBUG] userId: "${userId}"`);
-    console.log(`[CHAT DEBUG] attachments: ${attachments ? attachments.length : 0}`);
-    console.log(`[CHAT DEBUG] targetLanguage: "${targetLanguage}"`);
-
-    // Detect if query requires real-time/current-information search grounding
     const isCurrentInfo = isCurrentInfoQuery(prompt, history);
-    console.log(`[AI ROUTING] isCurrentInfoQuery: ${isCurrentInfo}`);
-    console.log(`[AI ROUTING] selected route: ${isCurrentInfo ? 'PATH_B_CURRENT_SEARCH' : 'PATH_A_NORMAL_GEMINI'}`);
+    aiLog.info(
+      {
+        event: 'ai_chat_generation_started',
+        model: modelProvider,
+        userId: userId || undefined,
+        promptLength: typeof prompt === 'string' ? prompt.length : 0,
+        attachmentCount: Array.isArray(attachments) ? attachments.length : 0,
+        targetLanguage,
+        stream: Boolean(stream),
+        isCurrentInfoQuery: isCurrentInfo,
+        route: isCurrentInfo ? 'PATH_B_CURRENT_SEARCH' : 'PATH_A_NORMAL'
+      },
+      'AI chat generation started'
+    );
 
     // 1. Dedicated AI Image Generation check (not keyword tool routing; Phase 4.3 uses model-driven function calling for tools)
     if (!isCurrentInfo && (!attachments || attachments.length === 0) && isImageGenerationPrompt(prompt)) {
@@ -688,7 +696,10 @@ export function generateAIResponse(
 
     // PATH B: Real-Time Search Routing Pipeline
     if (!aiResult && isCurrentInfo) {
-      console.log(`[Real-Time Pipeline] 🚀 Started processing current-information query: "${prompt}"`);
+      aiLog.info(
+        { event: 'ai_realtime_pipeline_started', model: modelProvider, promptLength: typeof prompt === 'string' ? prompt.length : 0 },
+        'Started real-time search pipeline'
+      );
 
       // Step 1: Try Native Search Grounding via capability-aware modelRouter (requiresSearch: true)
       if (modelProvider === 'gemini' || modelProvider === 'auto') {

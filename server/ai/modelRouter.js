@@ -8,6 +8,9 @@ import {
   normalizeAIError
 } from './errors.js';
 import { createAttemptSignal } from '../utils/fetchWithTimeout.js';
+import { createComponentLogger } from '../utils/logger.js';
+
+const defaultRouterLog = createComponentLogger('ai-router');
 
 /**
  * Phase 2.4 & 2.5 — Model Router, Capability-Aware Routing, Simple Circuit Breaker,
@@ -203,7 +206,8 @@ export function createModelRouter({
   baseBackoffMs = DEFAULT_RETRY_POLICY.baseBackoffMs,
   maxBackoffMs = DEFAULT_RETRY_POLICY.maxBackoffMs,
   attemptTimeoutMs = DEFAULT_RETRY_POLICY.attemptTimeoutMs,
-  sleep = defaultSleep
+  sleep = defaultSleep,
+  log = defaultRouterLog
 } = {}) {
   // Build reverse lookup: specific model ID -> owning provider ID
   const modelToProvider = new Map();
@@ -521,6 +525,7 @@ export function createModelRouter({
             : attemptTimeoutMs;
           const attemptSignal = createAttemptSignal(effectiveTimeoutMs, signal);
 
+          const attemptStart = Date.now();
           try {
             const result = await registry.generate(providerId, {
               model: candidate.explicitModel || null,
@@ -538,6 +543,18 @@ export function createModelRouter({
               wrappedOnToken(result.text);
             }
             circuitBreaker.recordSuccess(providerId);
+            log.info(
+              {
+                event: firstFailedProvider ? 'ai_provider_fallback_succeeded' : 'ai_provider_completed',
+                provider: providerId,
+                model: result?.model || candidate.explicitModel || null,
+                stream: useNativeStream,
+                durationMs: Date.now() - attemptStart,
+                retryAttempt: attempt,
+                ...(firstFailedProvider ? { fallbackFrom: firstFailedProvider } : {})
+              },
+              'AI provider generation completed'
+            );
             return {
               ...result,
               streamed: useNativeStream,
@@ -553,6 +570,21 @@ export function createModelRouter({
             }
             candidateError = normalized;
 
+            log.warn(
+              {
+                event: 'ai_provider_failed',
+                provider: providerId,
+                model: candidate.explicitModel || null,
+                stream: useNativeStream,
+                durationMs: Date.now() - attemptStart,
+                retryAttempt: attempt,
+                errorCode: normalized.code,
+                status: normalized.status || undefined,
+                retryable: Boolean(normalized.retryable)
+              },
+              'AI provider attempt failed'
+            );
+
             // Stop immediately if caller aborted, partial tokens were already emitted, error is non-retryable, or retries exhausted
             if (signal?.aborted || normalized.callerAborted || normalized.partialOutput || !normalized.retryable || attempt >= boundedMaxRetries) {
               break;
@@ -564,6 +596,16 @@ export function createModelRouter({
               retryAfterMs: normalized.retryAfterMs,
               jitterRatio: normalized.retryAfterMs != null ? 0 : 0.2
             });
+            log.info(
+              {
+                event: 'ai_provider_retry_scheduled',
+                provider: providerId,
+                retryAttempt: attempt + 1,
+                delayMs,
+                errorCode: normalized.code
+              },
+              'Scheduling AI provider retry'
+            );
             await sleep(delayMs, signal);
           }
         }

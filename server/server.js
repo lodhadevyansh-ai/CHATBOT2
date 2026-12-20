@@ -22,9 +22,14 @@ import { modelDiscoveryRegistry } from './ai/modelDiscovery.js';
 import { connectDB, getReadinessStatus } from './db/mongo.js';
 import { config } from './config/index.js';
 import { securityHeaders } from './middleware/securityHeaders.js';
+import { requestIdMiddleware } from './middleware/requestId.js';
+import { httpLogger } from './middleware/httpLogger.js';
 import { apiLimiter } from './middleware/rateLimit.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { setupSocketIO } from './socket/index.js';
+import { createComponentLogger } from './utils/logger.js';
+
+const serverLog = createComponentLogger('server');
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,7 +38,9 @@ const app = express();
 const PORT = config.port;
 
 app.disable('x-powered-by');
+app.use(requestIdMiddleware);
 app.use(securityHeaders);
+app.use(httpLogger);
 app.use(
   cors({
     origin(origin, callback) {
@@ -126,9 +133,9 @@ app.use(errorHandler);
 // Connect to MongoDB according to startup policy, then start HTTP server
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
-    console.error(`❌ Port ${PORT} is already in use. Please close the process using port ${PORT} or restart your terminal.`);
+    serverLog.fatal({ event: 'server_port_in_use', port: PORT, err }, `Port ${PORT} is already in use.`);
   } else {
-    console.error('❌ Server error:', err.message);
+    serverLog.error({ event: 'server_error', port: PORT, err }, 'HTTP server error');
   }
 });
 

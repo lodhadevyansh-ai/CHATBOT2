@@ -7,6 +7,8 @@ import modelsRoutes from '../../server/routes/models.js';
 import documentsRoutes, { createDocumentsRouter } from '../../server/routes/documents.js';
 import { config } from '../../server/config/index.js';
 import { securityHeaders } from '../../server/middleware/securityHeaders.js';
+import { requestIdMiddleware } from '../../server/middleware/requestId.js';
+import { createHttpLogger } from '../../server/middleware/httpLogger.js';
 import { errorHandler } from '../../server/middleware/errorHandler.js';
 import { getReadinessStatus } from '../../server/db/mongo.js';
 
@@ -14,10 +16,18 @@ import { getReadinessStatus } from '../../server/db/mongo.js';
  * Builds the Express application without binding a network port,
  * ready for in-process Supertest API integration testing.
  */
-export function createExpressTestApp({ documentsIngestFn = null, documentsReprocessFn = null } = {}) {
+export function createExpressTestApp({
+  documentsIngestFn = null,
+  documentsReprocessFn = null,
+  loggerInstance = null
+} = {}) {
   const app = express();
   app.disable('x-powered-by');
+  app.use(requestIdMiddleware);
   app.use(securityHeaders);
+  if (loggerInstance) {
+    app.use(createHttpLogger(loggerInstance));
+  }
   app.use(express.json({ limit: config.jsonBodyLimit }));
 
   app.use('/api/auth', authRoutes);

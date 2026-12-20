@@ -3,6 +3,9 @@ import { config } from '../config/index.js';
 import { resolveAuthenticatedUser } from '../middleware/requireAuth.js';
 import { activeExecutions } from '../agents/activeExecutions.js';
 import { buildExecutionOwnerKey } from '../agents/executionContext.js';
+import { createComponentLogger } from '../utils/logger.js';
+
+const socketLog = createComponentLogger('socket');
 
 export function getUserRoom(userId) {
   if (!userId || typeof userId !== 'string') return null;
@@ -97,6 +100,10 @@ export function setupSocketIO(httpServer, options = {}) {
       try {
         const result = await resolveAuthenticatedUser(rawToken.trim());
         if (!result.ok) {
+          socketLog.warn(
+            { event: 'socket_auth_failed', socketId: socket.id, status: result.status },
+            'Socket handshake authentication failed'
+          );
           return next(new Error(`Authentication failed: ${result.error}`));
         }
 
@@ -141,6 +148,15 @@ export function setupSocketIO(httpServer, options = {}) {
     };
 
     connectedUsers.set(socket.id, userInfo);
+    socketLog.info(
+      {
+        event: 'socket_connected',
+        socketId: socket.id,
+        isGuest: auth.isGuest,
+        ...(auth.userId ? { userId: auth.userId } : {})
+      },
+      'Socket connected'
+    );
 
     // Per-socket event throttling (1C.3)
     let windowStart = Date.now();
@@ -153,6 +169,15 @@ export function setupSocketIO(httpServer, options = {}) {
       }
       eventCount += 1;
       if (eventCount > eventLimit) {
+        socketLog.warn(
+          {
+            event: 'socket_rate_limited',
+            socketId: socket.id,
+            socketEvent: eventName,
+            ...(socket.data?.auth?.userId ? { userId: socket.data.auth.userId } : {})
+          },
+          'Socket event rate limit exceeded'
+        );
         const errPayload = { event: eventName, error: 'Socket event rate limit exceeded.' };
         socket.emit('socket:error', errPayload);
         if (typeof ack === 'function') ack({ ok: false, error: errPayload.error });
@@ -229,6 +254,15 @@ export function setupSocketIO(httpServer, options = {}) {
       userInfo.isGuest = false;
       userInfo.room = nextRoom;
       connectedUsers.set(socket.id, userInfo);
+    socketLog.info(
+      {
+        event: 'socket_connected',
+        socketId: socket.id,
+        isGuest: auth.isGuest,
+        ...(auth.userId ? { userId: auth.userId } : {})
+      },
+      'Socket connected'
+    );
 
       emitPresenceUpdate();
       if (typeof ack === 'function') ack({ ok: true, username: result.user.username });
@@ -313,9 +347,19 @@ export function setupSocketIO(httpServer, options = {}) {
       }
     });
 
-    socket.on('disconnect', () => {
+    socket.on('disconnect', (reason) => {
       const currentAuth = socket.data.auth;
       connectedUsers.delete(socket.id);
+      socketLog.info(
+        {
+          event: 'socket_disconnected',
+          socketId: socket.id,
+          reason,
+          isGuest: Boolean(currentAuth?.isGuest),
+          ...(currentAuth?.userId ? { userId: currentAuth.userId } : {})
+        },
+        'Socket disconnected'
+      );
 
       if (currentAuth && !currentAuth.isGuest && currentAuth.room) {
         socket.to(currentAuth.room).emit('user_typing_stop', {
