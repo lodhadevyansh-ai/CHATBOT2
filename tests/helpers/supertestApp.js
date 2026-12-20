@@ -11,6 +11,7 @@ import { requestIdMiddleware } from '../../server/middleware/requestId.js';
 import { createHttpLogger } from '../../server/middleware/httpLogger.js';
 import { errorHandler } from '../../server/middleware/errorHandler.js';
 import { getReadinessStatus } from '../../server/db/mongo.js';
+import { createHealthRouter } from '../../server/routes/health.js';
 
 /**
  * Builds the Express application without binding a network port,
@@ -44,14 +45,7 @@ export function createExpressTestApp({
       : documentsRoutes
   );
 
-  app.get('/api/ready', (_req, res) => {
-    const readiness = getReadinessStatus();
-    res.status(readiness.ready ? 200 : 503).json({
-      status: readiness.status,
-      time: new Date().toISOString(),
-      database: readiness.database
-    });
-  });
+  app.use(createHealthRouter({ getReadiness: getReadinessStatus }));
 
   app.use(errorHandler);
   return app;

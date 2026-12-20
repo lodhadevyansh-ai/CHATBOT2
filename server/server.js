@@ -19,7 +19,7 @@ import { loadSandboxConfig } from './services/codeSandboxService.js';
 import { loadOcrConfig } from './services/ocrService.js';
 import { loadSpeechConfig } from './services/speechService.js';
 import { modelDiscoveryRegistry } from './ai/modelDiscovery.js';
-import { connectDB, getReadinessStatus } from './db/mongo.js';
+import { connectDB, disconnectDB, getReadinessStatus } from './db/mongo.js';
 import { config } from './config/index.js';
 import { securityHeaders } from './middleware/securityHeaders.js';
 import { requestIdMiddleware } from './middleware/requestId.js';
@@ -27,7 +27,11 @@ import { httpLogger } from './middleware/httpLogger.js';
 import { apiLimiter } from './middleware/rateLimit.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { setupSocketIO } from './socket/index.js';
+import { createHealthRouter } from './routes/health.js';
+import { activeExecutions } from './agents/activeExecutions.js';
 import { createComponentLogger } from './utils/logger.js';
+import { parseShutdownTimeoutMs, runStartupSelfChecks } from './utils/startupChecks.js';
+import { createShutdownManager } from './utils/shutdownManager.js';
 
 const serverLog = createComponentLogger('server');
 
@@ -70,6 +74,34 @@ app.use(express.urlencoded({ limit: config.jsonBodyLimit, extended: true }));
 // HTTP Server & Hardened Socket.IO Setup (Phase 1C)
 const server = http.createServer(app);
 const { io, connectedUsers } = setupSocketIO(server);
+let isAppInitialized = false;
+
+const shutdownManager = createShutdownManager({
+  httpServer: server,
+  io,
+  disconnectDB,
+  activeExecutions,
+  timeoutMs: parseShutdownTimeoutMs() ?? 10_000,
+  log: serverLog
+});
+
+// Reject new non-health traffic once graceful shutdown begins
+app.use(shutdownManager.rejectDuringShutdownMiddleware);
+
+// Health & Readiness endpoints (/health, /api/health, /ready, /api/ready)
+app.use(
+  createHealthRouter({
+    getReadiness: getReadinessStatus,
+    isShuttingDown: () => shutdownManager.isShuttingDown(),
+    isInitialized: () => isAppInitialized,
+    getSocketCount: () => connectedUsers.size,
+    getOptionalFeatures: () => ({
+      codeSandboxEnabled: loadSandboxConfig().enabled,
+      ocrEnabled: loadOcrConfig().enabled,
+      serverSpeechEnabled: loadSpeechConfig().enabled
+    })
+  })
+);
 
 // Attach socket io instance to app for express route handlers
 app.set('io', io);
@@ -87,32 +119,6 @@ app.use('/api/prompts', promptsRoutes);
 app.use('/api/search', searchRoutes);
 app.use('/api/code-execution', codeExecutionRoutes);
 app.use('/api/voice', voiceRoutes);
-
-// Liveness endpoint (process is alive)
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'ok',
-    time: new Date().toISOString(),
-    realtime: {
-      socketConnectedCount: connectedUsers.size
-    },
-    optionalFeatures: {
-      codeSandboxEnabled: loadSandboxConfig().enabled,
-      ocrEnabled: loadOcrConfig().enabled,
-      serverSpeechEnabled: loadSpeechConfig().enabled
-    }
-  });
-});
-
-// Readiness endpoint (reports whether MongoDB is ready to serve DB-dependent requests)
-app.get('/api/ready', (req, res) => {
-  const readiness = getReadinessStatus();
-  res.status(readiness.ready ? 200 : 503).json({
-    status: readiness.status,
-    time: new Date().toISOString(),
-    database: readiness.database
-  });
-});
 
 // Serve static frontend assets (built Vite app) in production
 const distPath = path.join(__dirname, '../dist');
@@ -140,36 +146,45 @@ server.on('error', (err) => {
 });
 
 async function startServer() {
+  serverLog.info({ event: 'application_starting', port: PORT }, 'Starting CHATBOT2 API server');
+
+  const startupCheck = runStartupSelfChecks({ appConfig: config, env: process.env, log: serverLog });
+  if (!startupCheck.ok) {
+    process.exit(1);
+    return;
+  }
+
+  shutdownManager.registerProcessHandlers(process);
+
   try {
     await connectDB();
+    isAppInitialized = true;
     server.listen(PORT, () => {
-      console.log(`🚀 Authentication & Real-Time Socket.io Server running on http://localhost:${PORT}`);
-      const configuredProviders = [
-        ['gemini', Boolean(config.ai.geminiApiKey)],
-        ['openai', Boolean(config.ai.openaiApiKey)],
-        ['groq', Boolean(config.ai.groqApiKey)],
-        ['openrouter', Boolean(config.ai.openrouterApiKey)]
-      ];
-      console.log(
-        '[AI Providers] Configuration:',
-        configuredProviders.map(([id, ok]) => `${id}=${ok ? 'configured' : 'missing'}`).join(', ')
+      serverLog.info(
+        {
+          event: 'application_ready',
+          port: PORT,
+          optionalProviders: startupCheck.optionalProviders
+        },
+        `CHATBOT2 API & Socket.IO server listening on port ${PORT}`
       );
       if (process.env.NODE_ENV !== 'test' && String(process.env.MODEL_DISCOVERY_MODE || '').toLowerCase() !== 'static') {
         modelDiscoveryRegistry
           .refreshAll({ force: true })
           .then((snap) => {
-            const summary = (snap?.providers || [])
-              .map((p) => `${p.id}=${p.models?.length || 0} validated`)
-              .join(', ');
-            console.log(`[AI Model Discovery] Ready: ${summary}`);
+            const summary = (snap?.providers || []).map((p) => ({
+              provider: p.id,
+              validatedModels: p.models?.length || 0
+            }));
+            serverLog.info({ event: 'model_discovery_ready', providers: summary }, 'AI model discovery completed');
           })
-          .catch(() => {
-            console.warn('[AI Model Discovery] Initial refresh completed with errors.');
+          .catch((err) => {
+            serverLog.warn({ event: 'model_discovery_partial_failure', err }, 'Initial AI model discovery completed with errors');
           });
       }
     });
   } catch (err) {
-    console.error('❌ Fatal startup error:', err.message);
+    serverLog.fatal({ event: 'startup_failed', err }, 'Fatal startup error');
     process.exit(1);
   }
 }

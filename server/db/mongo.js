@@ -1,5 +1,8 @@
 import mongoose from 'mongoose';
 import { config } from '../config/index.js';
+import { createComponentLogger } from '../utils/logger.js';
+
+const dbLog = createComponentLogger('mongodb');
 
 export class MongoConnectionError extends Error {
   constructor(message = 'Unable to connect to MongoDB.') {
@@ -30,22 +33,23 @@ function attachConnectionListeners() {
     isConnected = false;
     connectionMode = 'disconnected';
     mongoStatusMessage = 'MongoDB connection lost.';
-    console.warn('⚠️ MongoDB connection lost.');
+    dbLog.warn({ event: 'database_disconnected' }, 'MongoDB connection lost');
   });
 
   mongoose.connection.on('reconnected', () => {
     isConnected = true;
     connectionMode = 'connected';
     mongoStatusMessage = 'MongoDB reconnected.';
-    console.log('🟢 MongoDB reconnected.');
+    dbLog.info({ event: 'database_reconnected' }, 'MongoDB reconnected');
   });
 
-  mongoose.connection.on('error', () => {
+  mongoose.connection.on('error', (err) => {
     isConnected = false;
     if (connectionMode === 'connected') {
       connectionMode = 'disconnected';
       mongoStatusMessage = 'MongoDB connection error.';
     }
+    dbLog.error({ event: 'database_error', err }, 'MongoDB connection error');
   });
 }
 
@@ -73,20 +77,26 @@ export async function connectDB({
     isConnected = true;
     connectionMode = 'connected';
     mongoStatusMessage = 'Connected to MongoDB.';
-    console.log('🟢 Connected to MongoDB.');
+    dbLog.info({ event: 'database_connected', mode: connectionMode }, 'Connected to MongoDB');
     return { connected: true, mode: connectionMode };
-  } catch {
+  } catch (err) {
     isConnected = false;
     if (startupPolicy === 'fail-fast') {
       connectionMode = 'disconnected';
       mongoStatusMessage = 'MongoDB connection failed under fail-fast policy.';
-      console.error('❌ MongoDB connection failed (startup policy: fail-fast).');
+      dbLog.fatal(
+        { event: 'database_connection_failed', startupPolicy, err },
+        'MongoDB connection failed under fail-fast policy'
+      );
       throw new MongoConnectionError('MongoDB connection failed under fail-fast startup policy.');
     }
 
     connectionMode = 'degraded';
     mongoStatusMessage = 'MongoDB unavailable; running in explicit degraded mode.';
-    console.warn('🟠 MongoDB unavailable; running in explicit degraded mode.');
+    dbLog.warn(
+      { event: 'database_degraded_mode', startupPolicy },
+      'MongoDB unavailable; running in explicit degraded mode'
+    );
     return { connected: false, mode: connectionMode };
   }
 }
