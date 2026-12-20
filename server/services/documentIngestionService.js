@@ -352,7 +352,8 @@ export async function processDocumentById({
         taskType: 'RETRIEVAL_DOCUMENT'
       });
 
-      const validation = validateVector(embedResult?.embedding, expectedDimensions);
+      const resolvedVector = embedResult?.vector ?? embedResult?.embedding;
+      const validation = validateVector(resolvedVector, expectedDimensions);
       if (!validation.valid) {
         const err = new Error(`Invalid embedding vector returned: ${validation.reason}`);
         err.code = 'INVALID_EMBEDDING';
@@ -374,7 +375,7 @@ export async function processDocumentById({
         page: chunk.page,
         text: chunk.text,
         charCount: chunk.charCount,
-        embedding: embedResult.embedding,
+        embedding: resolvedVector,
         embeddingProvider: String(embedResult.provider || embeddingProvider || 'unknown'),
         embeddingModel: String(embedResult.model || embeddingModel || 'unknown')
       };

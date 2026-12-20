@@ -12,6 +12,8 @@
     "test:ci": "node tests/run-all-tests.js --ci",
     "test:vitest": "vitest run",
     "test:security": "vitest run tests/vitest/security",
+    "test:ai": "vitest run tests/vitest/ai",
+    "test:contracts": "vitest run tests/vitest/ai/providerContracts.test.js",
     "test:watch": "vitest",
     "test:legacy": "node tests/run-tests.js",
     "test:coverage": "vitest run --coverage",

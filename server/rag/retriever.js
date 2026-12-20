@@ -162,7 +162,8 @@ export function createDocumentRetriever({
     }
 
     const embedRes = await embedSvc.embedQuery(cleanQuery, { signal });
-    const check = validateVector(embedRes?.embedding);
+    const resolvedVector = embedRes?.vector ?? embedRes?.embedding;
+    const check = validateVector(resolvedVector);
     if (!check.valid) {
       throw createRetrieverError(
         'INVALID_QUERY_EMBEDDING',
@@ -172,7 +173,7 @@ export function createDocumentRetriever({
     }
 
     return {
-      vector: embedRes.embedding,
+      vector: resolvedVector,
       provider: embeddingProvider || embedRes.provider || null,
       model: embeddingModel || embedRes.model || null
     };
