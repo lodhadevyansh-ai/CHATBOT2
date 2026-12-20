@@ -1,4 +1,5 @@
 import { Component } from 'react';
+import { reportFrontendError } from '../../utils/errorReporting';
 import './FeedbackUI.css';
 
 /**
@@ -20,6 +21,7 @@ export class ErrorBoundary extends Component {
   componentDidCatch(error, errorInfo) {
     const section = this.props.sectionName || 'Application';
     console.error(`[ErrorBoundary:${section}] Render failure:`, error?.message || 'Unknown error', errorInfo?.componentStack ? '(component stack captured)' : '');
+    reportFrontendError(error, { section, type: 'react_error_boundary' });
     if (typeof this.props.onError === 'function') {
       try {
         this.props.onError(error, errorInfo);

@@ -23,6 +23,7 @@ export default defineConfig({
     },
     testTimeout: 20000,
     hookTimeout: 25000,
+    maxWorkers: 4,
     clearMocks: true,
     restoreMocks: true,
     coverage: {

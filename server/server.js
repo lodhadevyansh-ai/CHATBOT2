@@ -28,6 +28,8 @@ import { apiLimiter } from './middleware/rateLimit.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { setupSocketIO } from './socket/index.js';
 import { createHealthRouter } from './routes/health.js';
+import { createMetricsRouter } from './routes/metrics.js';
+import { metrics } from './utils/metrics.js';
 import { activeExecutions } from './agents/activeExecutions.js';
 import { createComponentLogger } from './utils/logger.js';
 import { parseShutdownTimeoutMs, runStartupSelfChecks } from './utils/startupChecks.js';
@@ -44,6 +46,7 @@ const PORT = config.port;
 app.disable('x-powered-by');
 app.use(requestIdMiddleware);
 app.use(securityHeaders);
+app.use(metrics.createHttpMetricsMiddleware());
 app.use(httpLogger);
 app.use(
   cors({
@@ -88,7 +91,8 @@ const shutdownManager = createShutdownManager({
 // Reject new non-health traffic once graceful shutdown begins
 app.use(shutdownManager.rejectDuringShutdownMiddleware);
 
-// Health & Readiness endpoints (/health, /api/health, /ready, /api/ready)
+// Health, Readiness & Protected Prometheus Metrics endpoints
+app.use(createMetricsRouter());
 app.use(
   createHealthRouter({
     getReadiness: getReadinessStatus,

@@ -1,4 +1,5 @@
 import { createComponentLogger } from '../utils/logger.js';
+import { errorReporter } from '../utils/errorReporter.js';
 
 const errLog = createComponentLogger('error-handler');
 
@@ -42,6 +43,16 @@ export function errorHandler(err, req, res, next) {
       },
       'Unhandled server error'
     );
+    errorReporter
+      .captureException(err, {
+        component: 'error-handler',
+        event: 'unhandled_http_error',
+        requestId: req?.requestId,
+        method: req?.method,
+        path: safePath,
+        statusCode: status
+      })
+      .catch(() => {});
     return res.status(500).json({ error: 'Internal server error.' });
   }
 

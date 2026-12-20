@@ -9,6 +9,7 @@ import {
 } from './errors.js';
 import { createAttemptSignal } from '../utils/fetchWithTimeout.js';
 import { createComponentLogger } from '../utils/logger.js';
+import { metrics as defaultMetrics } from '../utils/metrics.js';
 
 const defaultRouterLog = createComponentLogger('ai-router');
 
@@ -207,7 +208,8 @@ export function createModelRouter({
   maxBackoffMs = DEFAULT_RETRY_POLICY.maxBackoffMs,
   attemptTimeoutMs = DEFAULT_RETRY_POLICY.attemptTimeoutMs,
   sleep = defaultSleep,
-  log = defaultRouterLog
+  log = defaultRouterLog,
+  metricsRegistry = defaultMetrics
 } = {}) {
   // Build reverse lookup: specific model ID -> owning provider ID
   const modelToProvider = new Map();
@@ -543,13 +545,24 @@ export function createModelRouter({
               wrappedOnToken(result.text);
             }
             circuitBreaker.recordSuccess(providerId);
+            const durationMs = Date.now() - attemptStart;
+            metricsRegistry?.recordAIRequest?.({
+              provider: providerId,
+              success: true,
+              stream: useNativeStream,
+              durationMs,
+              usage: result?.usage || null
+            });
+            if (firstFailedProvider) {
+              metricsRegistry?.recordAIFallback?.(firstFailedProvider, providerId);
+            }
             log.info(
               {
                 event: firstFailedProvider ? 'ai_provider_fallback_succeeded' : 'ai_provider_completed',
                 provider: providerId,
                 model: result?.model || candidate.explicitModel || null,
                 stream: useNativeStream,
-                durationMs: Date.now() - attemptStart,
+                durationMs,
                 retryAttempt: attempt,
                 ...(firstFailedProvider ? { fallbackFrom: firstFailedProvider } : {})
               },
@@ -570,13 +583,21 @@ export function createModelRouter({
             }
             candidateError = normalized;
 
+            const failDurationMs = Date.now() - attemptStart;
+            metricsRegistry?.recordAIRequest?.({
+              provider: providerId,
+              success: false,
+              stream: useNativeStream,
+              durationMs: failDurationMs,
+              errorCode: normalized.code
+            });
             log.warn(
               {
                 event: 'ai_provider_failed',
                 provider: providerId,
                 model: candidate.explicitModel || null,
                 stream: useNativeStream,
-                durationMs: Date.now() - attemptStart,
+                durationMs: failDurationMs,
                 retryAttempt: attempt,
                 errorCode: normalized.code,
                 status: normalized.status || undefined,
@@ -589,6 +610,8 @@ export function createModelRouter({
             if (signal?.aborted || normalized.callerAborted || normalized.partialOutput || !normalized.retryable || attempt >= boundedMaxRetries) {
               break;
             }
+
+            metricsRegistry?.recordAIRetry?.(providerId);
 
             const delayMs = computeBackoffMs(attempt, {
               baseBackoffMs,

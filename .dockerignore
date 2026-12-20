@@ -1,0 +1,28 @@
+# Dependencies & build artifacts
+node_modules
+dist
+coverage
+playwright-report
+test-results
+benchmarks/results
+
+# Git & editor files
+.git
+.gitignore
+.vscode
+.idea
+
+# Secrets & local environment files (NEVER bake into Docker images)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local legacy data dumps, tests & docs
+server/data/*.json
+tests
+docs
+benchmarks
+*.log
+npm-debug.log*

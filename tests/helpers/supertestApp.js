@@ -12,6 +12,7 @@ import { createHttpLogger } from '../../server/middleware/httpLogger.js';
 import { errorHandler } from '../../server/middleware/errorHandler.js';
 import { getReadinessStatus } from '../../server/db/mongo.js';
 import { createHealthRouter } from '../../server/routes/health.js';
+import { createMetricsRouter } from '../../server/routes/metrics.js';
 
 /**
  * Builds the Express application without binding a network port,
@@ -46,6 +47,7 @@ export function createExpressTestApp({
   );
 
   app.use(createHealthRouter({ getReadiness: getReadinessStatus }));
+  app.use(createMetricsRouter());
 
   app.use(errorHandler);
   return app;

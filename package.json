@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "node dev.js",
     "server": "node server/server.js",
@@ -47,8 +50,7 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "socket.io": "^4.8.3",
-    "socket.io-client": "^4.8.3",
-    "supersimpledev": "^8.6.4"
+    "socket.io-client": "^4.8.3"
   },
   "devDependencies": {
     "@eslint/js": "^9.19.0",
