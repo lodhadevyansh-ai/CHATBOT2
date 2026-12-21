@@ -1,0 +1,14 @@
+# Gitleaks configuration for CHATBOT2 (Phase 8.1)
+# Extends the default Gitleaks ruleset and allow-lists ONLY synthetic test fixtures
+# in tests/ that intentionally exercise redaction and secret-scrubbing logic.
+
+title = "CHATBOT2 Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic secret fixtures in automated test suites and mock harnesses"
+paths = [
+  '''^tests/'''
+]

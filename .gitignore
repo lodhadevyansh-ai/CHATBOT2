@@ -40,3 +40,9 @@ coverage/
 playwright-report/
 test-results/
 
+
+# Private keys and certificates (Phase 8.1)
+*.pem
+*.key
+*.p12
+*.pfx
