@@ -7,6 +7,7 @@ A full-stack, multi-provider AI chatbot platform built with **React**, **Vite**,
 ## Table of Contents
 
 - [Project Overview](#project-overview)
+- [Product Screenshots & Demo](#product-screenshots--demo)
 - [Key Features](#key-features)
 - [Technology Stack](#technology-stack)
 - [Architecture](#architecture)
@@ -31,6 +32,40 @@ Single-provider chatbot prototypes break easily when an upstream model hits rate
 - **Document-grounded answers (RAG):** Users upload PDF, DOCX, TXT, or Markdown files; original bytes are stored in MongoDB GridFS, extracted into page-aware chunks, embedded, retrieved via Atlas Vector Search or local cosine similarity, and cited inline (`[1]`, `[2]`).
 - **Real-time streaming & collaboration primitives:** Chat responses stream token-by-token over SSE with real `AbortController` cancellation, while Socket.IO handles JWT-authenticated per-user rooms for typing indicators, execution status, and cancellation.
 - **Per-user persistence & isolation:** All conversations, messages, memories, uploaded documents, prompt templates, and analytics events are stored in MongoDB with server-derived `req.user.id` ownership checks.
+
+---
+
+## Product Screenshots & Demo
+
+All screenshots and GIFs below were captured directly from the running **CHATBOT2** application using synthetic demo data (`alex_rivera` and a fictional `nebula-cloud-handbook.md`). See [`docs/DEMO_GUIDE.md`](docs/DEMO_GUIDE.md) to reproduce each workflow and [`docs/screenshots/README.md`](docs/screenshots/README.md) for the complete asset inventory and capture notes.
+
+### AI Chat & Streaming
+
+![AI Chat Streaming Response](docs/screenshots/01-chat-streaming.png)
+
+> **Live streaming walkthrough:** [`chat-streaming-demo.gif`](docs/screenshots/chat-streaming-demo.gif)
+
+### Memory
+
+![AI Memory Manager](docs/screenshots/02-memory-manager.png)
+
+### Document Intelligence / RAG
+
+![Document Library Ingestion](docs/screenshots/03-rag-document-library.png)
+
+![RAG Grounded Answer with Citations](docs/screenshots/04-rag-answer-citations.png)
+
+> **End-to-end RAG walkthrough:** [`rag-workflow-demo.gif`](docs/screenshots/rag-workflow-demo.gif)
+
+### Analytics
+
+![Admin Analytics Dashboard](docs/screenshots/05-analytics-dashboard.png)
+
+### Responsive Mobile Experience
+
+| Mobile Chat (`390×844`) | Mobile Sidebar Navigation Demo |
+|---|---|
+| ![Mobile Chat View](docs/screenshots/06-mobile-chat.png) | ![Mobile Responsive Navigation](docs/screenshots/mobile-responsive-demo.gif) |
 
 ---
 
