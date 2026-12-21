@@ -1,0 +1,180 @@
+{
+  "schemaVersion": "1.0.0",
+  "project": "CHATBOT2-MAIN",
+  "measuredAt": "2026-12-21T20:47:29Z",
+  "environment": {
+    "nodeVersion": "v26.4.0",
+    "npmVersion": "11.17.0",
+    "platform": "win32",
+    "arch": "x64",
+    "cpuModel": "AMD Ryzen 7 7730U with Radeon Graphics",
+    "logicalCpus": 16,
+    "totalMemoryGB": 16.5,
+    "testDatabase": "mongodb-memory-server (MongoDB 8.3.4)"
+  },
+  "tests": {
+    "status": "measured",
+    "totalFiles": 74,
+    "totalTests": 506,
+    "passed": 504,
+    "failed": 1,
+    "skipped": 1,
+    "runners": {
+      "vitest": {
+        "command": "npm run test:coverage",
+        "files": 19,
+        "total": 88,
+        "passed": 88,
+        "failed": 0,
+        "skipped": 0,
+        "durationSec": 53.31
+      },
+      "legacyNodeTest": {
+        "command": "npm run test:legacy",
+        "files": 53,
+        "suites": 156,
+        "total": 413,
+        "passed": 411,
+        "failed": 1,
+        "skipped": 1,
+        "durationSec": 217.58,
+        "failureNote": "tests/phase39HybridLifecycleQuotas.test.js:369 QUOTA_EXCEEDED (used: 6, limit: 3) against local MongoDB state"
+      },
+      "playwrightE2e": {
+        "command": "npm run test:e2e",
+        "files": 2,
+        "total": 5,
+        "passed": 5,
+        "failed": 0,
+        "skipped": 0,
+        "durationSec": 20.2
+      }
+    }
+  },
+  "coverage": {
+    "status": "measured",
+    "command": "npm run test:coverage",
+    "provider": "v8",
+    "scope": "vitest suites only (excludes legacy node:test and Playwright E2E)",
+    "combined": {
+      "files": 199,
+      "linesPct": 34.54,
+      "statementsPct": 32.65,
+      "functionsPct": 28.15,
+      "branchesPct": 29.02
+    },
+    "backend": {
+      "files": 129,
+      "linesPct": 44.76,
+      "statementsPct": 42.6,
+      "functionsPct": 44.8,
+      "branchesPct": 38.43
+    },
+    "frontend": {
+      "files": 70,
+      "linesPct": 7.07,
+      "statementsPct": 6.66,
+      "functionsPct": 5.88,
+      "branchesPct": 5.89
+    }
+  },
+  "benchmarks": {
+    "status": "measured",
+    "command": "npm run bench",
+    "measuredAt": "2026-12-21T20:44:56.215Z",
+    "scope": "local Express + mongodb-memory-server API latency (excludes external LLM latency)",
+    "profile": {
+      "tool": "autocannon",
+      "durationSec": 3,
+      "connections": 10
+    },
+    "endpoints": {
+      "GET /health": { "rps": 1453.34, "totalRequests": 4360, "meanMs": 6.38, "p50Ms": 6, "p95Ms": 11, "p99Ms": 13, "errors": 0 },
+      "GET /ready": { "rps": 1706.67, "totalRequests": 5120, "meanMs": 5.36, "p50Ms": 5, "p95Ms": 8, "p99Ms": 9, "errors": 0 },
+      "GET /api/chat/conversations": { "rps": 173.34, "totalRequests": 520, "meanMs": 56.35, "p50Ms": 54, "p95Ms": 84, "p99Ms": 100, "errors": 0 },
+      "GET /api/chat/conversations/:id": { "rps": 123.34, "totalRequests": 370, "meanMs": 80.3, "p50Ms": 79, "p95Ms": 124, "p99Ms": 125, "errors": 0 },
+      "GET /api/documents?status=completed": { "rps": 212.67, "totalRequests": 638, "meanMs": 46.58, "p50Ms": 45, "p95Ms": 70, "p99Ms": 144, "errors": 0 },
+      "GET /api/chat/memory": { "rps": 226.67, "totalRequests": 680, "meanMs": 43.75, "p50Ms": 42, "p95Ms": 68, "p99Ms": 94, "errors": 0 }
+    },
+    "externalLlmLatency": {
+      "status": "not_measured",
+      "reason": "Live external provider API quotas/credits were unavailable during capture"
+    }
+  },
+  "retrievalEvaluation": {
+    "memoryRetrievalSynthetic": {
+      "status": "measured",
+      "command": "npm run test:memory-retrieval-eval",
+      "mode": "synthetic-mock-vectors",
+      "corpusSize": 21,
+      "queryCount": 9,
+      "minSimilarity": 0.25,
+      "recallAt1Pct": 100.0,
+      "recallAt3Pct": 95.83,
+      "recallAt5Pct": 95.83,
+      "precisionAt1Pct": 100.0,
+      "precisionAt3Pct": 85.42,
+      "precisionAt5Pct": 84.38,
+      "unrelatedLeaks": 0
+    },
+    "memoryExtractionHeuristicBaseline": {
+      "status": "measured",
+      "command": "npm run test:memory-eval",
+      "examples": 40,
+      "precisionPct": 34.62,
+      "recallPct": 42.86,
+      "f1Pct": 38.3
+    },
+    "documentRagRecallAtK": {
+      "status": "not_measured",
+      "reason": "No labelled multi-document IR benchmark dataset exists yet; document retrieval is verified by automated tests"
+    }
+  },
+  "frontendBundle": {
+    "status": "measured",
+    "command": "npm run build",
+    "bundler": "vite 6.4.3",
+    "unit": "KiB",
+    "hasSourceMaps": false,
+    "fileCount": 94,
+    "totalRawKiB": 2347.95,
+    "totalGzipKiB": 1253.8,
+    "jsRawKiB": 1114.92,
+    "jsGzipKiB": 337.79,
+    "cssRawKiB": 152.57,
+    "cssGzipKiB": 36.36,
+    "entryJsRawKiB": 176.0,
+    "entryJsGzipKiB": 50.22
+  },
+  "providers": {
+    "status": "measured",
+    "llmImplemented": 4,
+    "llmConfiguredLocally": 4,
+    "llmTestVerified": 4,
+    "llmLiveVerified": 0,
+    "llmIds": ["gemini", "openai", "groq", "openrouter"],
+    "imageProviders": ["dalle-3", "pollinations"]
+  },
+  "tools": {
+    "status": "measured",
+    "implemented": 13,
+    "registered": 13,
+    "enabled": 13,
+    "testVerified": 13,
+    "names": [
+      "calculate",
+      "get_weather",
+      "search_wikipedia",
+      "github_read",
+      "convert_currency",
+      "web_search",
+      "retrieve_documents",
+      "generate_uuid",
+      "generate_hash",
+      "base64_transform",
+      "format_json",
+      "convert_units",
+      "calculate_bmi"
+    ]
+  }
+}

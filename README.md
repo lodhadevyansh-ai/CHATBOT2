@@ -18,6 +18,7 @@ A full-stack, multi-provider AI chatbot platform built with **React**, **Vite**,
 - [Application Usage](#application-usage)
 - [Available Scripts](#available-scripts)
 - [Testing and Quality Assurance](#testing-and-quality-assurance)
+- [Verified Project Metrics](#verified-project-metrics)
 - [Security and Privacy](#security-and-privacy)
 - [Roadmap and Limitations](#roadmap-and-limitations)
 - [License](#license)
@@ -375,6 +376,23 @@ npm run test:e2e         # Playwright browser E2E journeys
 ```
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs Gitleaks secret scanning, lockfile-strict `npm ci`, ESLint, Vitest with coverage, Vite production build, production `npm audit`, Playwright E2E, and Docker Buildx validation on pushes and pull requests to `main`.
+
+---
+
+## Verified Project Metrics
+
+All figures below were measured directly from repository commands on 2026-12-22 (local development workstation, Node.js `v26.4.0`, isolated `mongodb-memory-server`). See [`docs/PROJECT_METRICS.md`](docs/PROJECT_METRICS.md) and [`docs/project-metrics.json`](docs/project-metrics.json) for complete tables, environment notes, and reproduction steps.
+
+| Metric | Measured Result | Measurement Method |
+|---|---|---|
+| **Automated Tests** | **506 total** across 74 files (**504 passed**, 1 failed, 1 skipped) — Vitest `88/88`, Legacy `node:test` `411/413`, Playwright E2E `5/5` | `npm run test:coverage`, `npm run test:legacy`, `npm run test:e2e` |
+| **V8 Test Coverage (Vitest)** | **34.54%** lines · **32.65%** statements · **28.15%** functions · **29.02%** branches (Backend `server/`: **44.76%** lines; Frontend `src/`: **7.07%** lines) | `npm run test:coverage` |
+| **Local API p50 / p95 Latency** | `GET /health`: **6 / 11 ms** · `GET /ready`: **5 / 8 ms** · `GET /api/chat/conversations`: **54 / 84 ms** · `GET /api/chat/conversations/:id`: **79 / 124 ms** (0% errors, excludes external LLM latency) | `npm run bench` (`autocannon`, 3s × 10 conns) |
+| **Memory Retrieval Recall@K** | **Recall@1: 100.00%** · **Recall@3: 95.83%** · **Recall@5: 95.83%** (synthetic-vector offline eval, 21 memories, 9 queries, 0 unrelated leaks) | `npm run test:memory-retrieval-eval` |
+| **Document RAG Recall@K** | **Not measured** (no labelled document-IR dataset yet; retrieval verified by automated tests) | — |
+| **Frontend Production Bundle** | **2,347.95 KiB** raw / **1,253.80 KiB** gzipped (94 files); JS **1,114.92 KiB** raw / **337.79 KiB** gz; App entry `index-*.js` **176.00 KiB** raw / **50.22 KiB** gz | `npm run build` (Vite `6.4.3`, no source maps) |
+| **Integrated LLM Providers** | **4 implemented & contract-test verified** (`gemini`, `openai`, `groq`, `openrouter`); **0 live-verified** in this run | `server/ai/providerRegistry.js`, `npm run test:contracts` |
+| **Registered Executable Tools** | **13 implemented, registered, enabled & test-verified** | `server/tools/registry.js` |
 
 ---
 
