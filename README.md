@@ -381,7 +381,7 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs Git
 
 ## Verified Project Metrics
 
-All figures below were measured directly from repository commands on 2026-12-22 (local development workstation, Node.js `v26.4.0`, isolated `mongodb-memory-server`). See [`docs/PROJECT_METRICS.md`](docs/PROJECT_METRICS.md) and [`docs/project-metrics.json`](docs/project-metrics.json) for complete tables, environment notes, and reproduction steps.
+All figures below were measured directly from repository commands on 2026-12-22 (local development workstation, Node.js `v26.4.0`, isolated `mongodb-memory-server`). See [`docs/PROJECT_METRICS.md`](docs/PROJECT_METRICS.md) and [`docs/project-metrics.json`](docs/project-metrics.json) for complete tables, environment notes, and reproduction steps, or [`docs/RESUME.md`](docs/RESUME.md) and [`docs/PROJECT_INTERVIEW_PREPARATION.md`](docs/PROJECT_INTERVIEW_PREPARATION.md) for concise project summaries and technical deep-dives.
 
 | Metric | Measured Result | Measurement Method |
 |---|---|---|
