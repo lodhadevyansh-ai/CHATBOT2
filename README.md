@@ -82,6 +82,8 @@ Single-provider chatbot prototypes break easily when an upstream model hits rate
 
 ## Architecture
 
+For complete system, request-lifecycle, RAG pipeline, MongoDB ER data-model, authentication, Socket.IO, and API-boundary diagrams, see **[`docs/architecture.md`](docs/architecture.md)**.
+
 ### System Overview
 
 ```mermaid
@@ -147,7 +149,7 @@ CHATBOT2/
 ├── src/
 │   ├── api/                 # Centralized fetch/SSE client (src/api/client.js)
 │   ├── components/          # Modular chat, layout, UI feedback, and lazy-loaded modal components
-│   ├── context/             # AuthContext & ThemeContext
+│   ├── context/             # AuthContext & ToastContext
 │   ├── hooks/               # Streaming, conversations, preferences, and keyboard hooks
 │   ├── styles/              # Responsive CSS & design tokens
 │   └── utils/               # Markdown XSS sanitization, virtualization, error reporting

@@ -94,52 +94,41 @@ CHATBOT2/
 └─ src/ App.jsx (1931 lines), socket.js, constants/, components/ (13 .jsx + 13 .css), assets/
 ```
 
-### 4.1 Existing application architecture
+### 4.1 Current implemented application architecture (updated post-Phase 7)
+
+> **Historical note:** The original pre-Phase-1 audit documented a monolithic `App.jsx`, `server/data/db.json` flat-file storage, keyword-based tool routing, unauthenticated `/api/analytics`, and global `io.emit` broadcasts. Those findings are preserved in the tables below; the diagram reflects the **final implemented architecture** (for full detailed diagrams, see [`docs/architecture.md`](docs/architecture.md)).
 
 ```mermaid
 flowchart LR
-  subgraph Browser["Browser (React 19 + Vite)"]
-    APP["App.jsx (monolith)"]
-    MODALS["13 component files / 11 modals"]
-    SOCKCLIENT["socket.js (SocketManager)"]
-    LS[("localStorage: token, saved accounts,\ncustom prompts, theme, language")]
-    WEB["Web Speech API (STT / TTS)"]
+  subgraph Browser["Browser (React 19 + Vite 7)"]
+    APP["Modular App.jsx + Contexts & Hooks"]
+    UI["Chat, Sidebar, Header & Lazy Modals"]
+    APIC["Centralized API Client (client.js + streamChat.js)"]
+    SOCKCLIENT["Socket.IO Client (socket.js)"]
+    WEB["Web Speech API (Optional STT / TTS)"]
   end
-  subgraph Server["Express 5 + Socket.IO (server.js)"]
-    RAUTH["/api/auth"]
-    RCHAT["/api/chat"]
-    RANA["/api/analytics (no auth)"]
-    IO["Socket.IO (presence, typing, broadcast)"]
-    MW["authenticateToken (only some routes)"]
+  subgraph Server["Express 5 + Socket.IO (server/server.js)"]
+    MW["Middleware (requestId, Helmet, CORS, Pino, rateLimit, JWT/RBAC, validate)"]
+    ROUTES["13 Route Modules (/auth, /chat, /documents, /models, /analytics, /prompts, /images, /search, /voice, /code-execution, /health, /metrics)"]
+    IO["Socket.IO (JWT handshake, user:id rooms, per-socket throttle)"]
   end
-  subgraph Svc["services/"]
-    AI["aiService"]
-    TOOLS["toolsService (keyword router)"]
-    MEM["memoryService"]
-    FP["fileParserService"]
-    IMG["imageService"]
-    TR["translationService"]
-    AN["analyticsService"]
+  subgraph Core["Services, AI, RAG & Repositories"]
+    AI["AI & Agents (modelRouter, contextBuilder, toolCallLoop, profiles, deepResearch)"]
+    RAG["RAG (ingestion, chunker, Atlas/local retriever, RRF, citations)"]
+    SVC["Domain Services (chatPersistence, memory, image, translation, speech, analytics, accountDeletion)"]
+    REPOS["Owner-Scoped Repositories (server/repositories/)"]
   end
-  JSON[("server/data/db.json\nanalytics.json")]
-  MONGO[("MongoDB: memories only")]
-  EXT["Gemini / OpenAI / Groq / OpenRouter\nGoogle News, DDG, Wikipedia, wttr.in,\nPollinations, GTX, MyMemory ..."]
-  APP --> MODALS
-  APP -->|fetch /api/*| RAUTH & RCHAT & RANA
-  SOCKCLIENT <-->|ws| IO
-  RCHAT --> MW
-  RCHAT --> AI & IMG & TR & MEM & AN
-  AI --> TOOLS & FP & MEM & TR
-  TOOLS --> IMG
-  RAUTH --> JSON
-  RCHAT --> JSON
-  MEM --> MONGO
-  MEM --> JSON
-  AN --> JSON
-  AI --> EXT
-  IMG --> EXT
-  TR --> EXT
-  RCHAT -. "io.emit(all clients)" .-> IO
+  MONGO[("MongoDB (14 Mongoose models) + GridFS (attachments)")]
+  EXT["Gemini / OpenAI / Groq / OpenRouter\nRSS/DDG/Wikipedia, Pollinations, GTX/MyMemory"]
+  APP --> UI & APIC & SOCKCLIENT
+  APP -.-> WEB
+  APIC -->|JSON / SSE / FormData| MW
+  SOCKCLIENT <-->|ws + JWT| IO
+  MW --> ROUTES
+  ROUTES --> AI & RAG & SVC
+  ROUTES -.->|user:id room| IO
+  AI & RAG & SVC --> REPOS --> MONGO
+  AI & SVC --> EXT
 ```
 
 ---
@@ -352,28 +341,32 @@ Status vocabulary: Fully implemented · Partially implemented · UI only · Back
 | ARCH-07 | No config / validation layer | scattered `process.env`, no schemas | Silent misconfiguration (default secrets) | Central validated config (fail fast on missing `JWT_SECRET`) + request schemas | P0 |
 | ARCH-08 | Frontend monolith | `App.jsx` 1,931 lines | Slow to change, hard to test | Extract components/hooks incrementally | P2 |
 
-### 7.1 Authentication flow
+### 7.1 Authentication flow (updated post-Phase 7)
+
+> **Historical note:** The pre-Phase-1 audit flagged `db.json` storage, plaintext reset codes returned in HTTP responses, distinct login errors, and stateless JWT verification without revocation. The diagram below reflects the **implemented hardened flow**; see [`docs/architecture.md` §8](docs/architecture.md#8-authentication-and-authorization) for full detail.
 
 ```mermaid
 sequenceDiagram
   participant U as Browser
-  participant A as /api/auth
-  participant D as db.json
-  U->>A: POST /signup {username,email,password}
-  A->>D: findUserByEmail / findUserByUsername
-  A->>A: bcrypt.hash(password,10)
-  A->>D: createUser (sync write)
-  A-->>U: 201 {token (7d JWT), user}
-  U->>U: localStorage.chatbot_token
-  U->>A: POST /login {loginIdentifier,password}
-  A-->>U: 200 {token,user} or 401 (distinct messages)
-  Note over U,A: Forgot password
+  participant A as /api/auth (+ authLimiter)
+  participant MW as requireAuth / requireAdmin
+  participant D as MongoDB (User, PasswordResetToken)
+  U->>A: POST /signup {username, email, password}
+  A->>A: validateBody + bcrypt.hash(password, 10)
+  A->>D: UserRepo.create (unique indexes -> E11000 handled)
+  A-->>U: 201 {token (HS256 JWT + tokenVersion), user}
+  U->>A: POST /login {loginIdentifier, password}
+  A->>D: UserRepo.findByLoginIdentifier + bcrypt.compare
+  A-->>U: 200 {token, user} or 401 "Invalid credentials."
+  Note over U,D: Forgot / reset password (hashed code + attempt limit + TTL)
   U->>A: POST /forgot-password {emailOrUsername}
-  A->>D: setResetToken(6-digit Math.random, 15 min)
-  A-->>U: 200 {resetToken: "123456", email, username}  ❌ code returned to caller
-  U->>A: POST /reset-password {id, code, newPassword}
-  A->>D: updateUserPassword (no attempt limit)
-  Note over U,A: Authenticated REST calls use Authorization Bearer;<br/>middleware verifies signature only (no user lookup, no revocation)
+  A->>D: Store SHA-256 hash of crypto.randomInt code (TTL) & email via mailer
+  A-->>U: 200 Generic confirmation (code never returned in response)
+  U->>A: POST /reset-password {emailOrUsername, code, newPassword}
+  A->>D: Verify hash, update passwordHash & increment tokenVersion
+  Note over U,MW: Authenticated API calls verify HS256 signature, DB user existence,<br/>tokenVersion match, role (requireAdmin), and per-user ownership.
+  U->>A: POST /logout (Bearer JWT)
+  A->>D: UserRepo.incrementTokenVersion (invalidates prior JWTs)
 ```
 
 ---
@@ -465,35 +458,34 @@ All findings are evidence-based. Secret values are never reproduced.
 | Backups? | None. No backup, export, or retention strategy; data directory is only git-tracked by accident. |
 | Data deletion? | Partial (SEC-19). |
 
-### 10.3 Current-state database architecture
+### 10.3 Current-state database architecture (updated post-Phase 7)
+
+> **Historical note:** `db.json` and `analytics.json` were migrated to MongoDB in Phase 1E and purged from Git history in Phase 8.1. All 14 Mongoose collections and the GridFS `attachments` bucket are now accessed through owner-scoped repositories. See [`docs/architecture.md` §7](docs/architecture.md#7-database-data-model) for the complete ER diagram.
 
 ```mermaid
 flowchart TB
-  subgraph API["Express routes"]
+  subgraph API["Express Routes"]
     A1["routes/auth.js"]
     A2["routes/chat.js"]
-    A3["routes/analytics.js"]
+    A3["routes/documents.js"]
+    A4["routes/analytics.js (Admin)"]
+    A5["routes/prompts.js · images.js · search.js"]
   end
-  subgraph Svc["services"]
-    MEM["memoryService"]
-    ANS["analyticsService"]
+  subgraph Svc["Services & Repositories"]
+    REPOS["Owner-Scoped Repositories<br/>(User, Conversation, Message, Attachment,<br/>Document, DocumentChunk, Memory, etc.)"]
+    PERS["chatPersistenceService<br/>(MongoDB transaction / rollback)"]
+    DEL["AccountDeletionService"]
   end
-  DBJS["db.js (readDb/writeDb, sync fs)"]
-  MONGOJS["db/mongo.js (isMongoConnected gate)"]
-  DBJSON[("db.json\nusers · conversations[messages] · chatHistory · memories")]
-  ANJSON[("analytics.json")]
-  MDB[("MongoDB 'chatbot'\nmemories")]
-  A1 --> DBJS
-  A2 --> DBJS
-  A2 --> MEM
-  A2 --> ANS
-  A3 --> ANS
-  MEM -->|"if connected"| MDB
-  MEM -->|"always (dual write / fallback read)"| DBJS
-  MEM -.-> MONGOJS
-  ANS --> ANJSON
-  ANS -->|"user directory"| DBJS
-  DBJS --> DBJSON
+  MDB[("MongoDB<br/>14 Mongoose Collections<br/>(compound, unique, text & TTL indexes)")]
+  GFS[("MongoDB GridFS<br/>bucket: attachments")]
+  A1 --> REPOS & DEL
+  A2 --> PERS & REPOS
+  A3 --> REPOS
+  A4 --> REPOS
+  A5 --> REPOS
+  PERS --> REPOS
+  DEL --> MDB & GFS
+  REPOS --> MDB & GFS
 ```
 
 ### 10.4 Proposed target MongoDB data model (not implemented)
@@ -562,39 +554,30 @@ Mounted in `server/server.js:188-190`. Auth column: **JWT** = `authenticateToken
 | API base URL | Relative `/api` (Vite proxy in dev, same-origin in prod); no env-based base URL, so a split deployment is unsupported. |
 | Inconsistency | Two-step persistence (generate, then POST messages) can leave the answer shown but unsaved if the second call fails (error only logged, `App.jsx:1529-1531`). Language param accepted as `targetLanguage` or `language`. |
 
-### 11.1 Key workflow: chat generation
+### 11.1 Key workflow: chat generation (updated post-Phase 7)
+
+> **Historical note:** The legacy keyword tool router, global Socket.IO broadcasts, and client-side second upload were replaced in Phases 1C, 2.9, 2.10, 3.7–3.8, and 4.3–4.6. See [`docs/architecture.md` §4](docs/architecture.md#4-chat-request-lifecycle) for the complete sequence diagram.
 
 ```mermaid
 sequenceDiagram
-  participant FE as App.jsx
-  participant R as POST /api/chat/generate
-  participant S as aiService.generateAIResponse
-  participant T as toolsService
-  participant M as memoryService
-  participant P as Providers
-  participant IO as Socket.IO (all clients)
-  FE->>R: prompt, history, attachments(base64), model, language (+Bearer if logged in)
-  R->>R: resolveUserId (JWT or body/query/'default_user')
-  R->>IO: io.emit bot_typing_start
-  R->>S: generateAIResponse
-  S->>S: isCurrentInfoQuery (regex)
-  alt not current-info and no attachments
-    S->>T: executeToolIfMatched (keywords)
-    T-->>S: instant canned/tool result (skips LLM)
-  else
-    S->>M: getUserMemories + parse attachments (parallel)
-    alt current info
-      S->>P: Gemini grounding, else Google News/DDG scrape then Gemini→OpenAI→Groq
-    else normal
-      S->>P: chosen provider, then Gemini→OpenAI→Groq→OpenRouter
-    end
-    S->>S: optional post-translation (GTX/MyMemory)
-    S->>M: extractMemoriesFromPrompt (regex, upsert Mongo+JSON)
-  end
-  S-->>R: {response,newMemories,userMemories}
-  R->>IO: io.emit instant_message_received {response,newMemories}  ❌ all clients
-  R-->>FE: {response,newMemories,totalMemoriesCount}
-  FE->>R2: POST /conversations(/:id/messages) (second upload of attachments)
+  participant FE as Frontend (useChatStream + client.js)
+  participant R as POST /api/chat/generate(/stream)
+  participant PERS as chatPersistenceService
+  participant AI as aiService + contextBuilder + modelRouter
+  participant RAG as memoryService & chatRetrievalService
+  participant P as Provider Adapters + toolCallLoop
+  participant IO as Socket.IO (user:id room)
+  FE->>R: prompt, attachments, model, scope, profile (+Bearer JWT, AbortSignal)
+  R->>R: optionalAuth, rateLimit, validateBody
+  R->>PERS: resolveOrValidateConversation & idempotency check
+  R->>IO: io.to("user:" + userId).emit("bot_typing_start")
+  R->>AI: generateAIResponseStream / generateAIResponse
+  AI->>RAG: retrieveRelevantMemories + retrieveChatContext (parallel)
+  AI->>P: modelRouter -> adapter (streaming + structured tool calling + fallback)
+  P-->>R: SSE chunks / tool_trace / final response + usage + citations
+  R->>PERS: persistMessagePairAtomic (user + assistant + GridFS + usage)
+  R->>IO: io.to("user:" + userId).emit("instant_message_received")
+  R-->>FE: SSE done / JSON {conversationId, userMessage, assistantMessage, citations}
 ```
 
 ---
@@ -635,52 +618,46 @@ sequenceDiagram
 | Silent capability loss | Images are dropped when the chain reaches Groq/OpenRouter (§5 #49). |
 | Provider stats | Analytics records the *requested* model, not the provider that answered. |
 
-### 12.3 Service dependency diagram
+### 12.3 Service dependency diagram (updated post-Phase 7)
+
+> **Historical note:** `aiService.js` was decomposed in Phase 2 into `server/ai/` (provider adapters, `providerRegistry`, `modelRouter`, `contextBuilder`, `searchService`, `toolCallLoop`, `errors`), `server/tools/` (centralized registry), `server/agents/` (profiles, limits, Deep Research), and `server/rag/`. The dead offline engine was removed in Phase 2.8 (offline code analysis remains clearly separated in `server/services/offlineCodeAnalysis.js`).
 
 ```mermaid
 flowchart LR
-  CHAT["routes/chat.js"] --> AIS["aiService.js\n(1,537 lines)"]
+  CHAT["routes/chat.js"] --> AIS["services/aiService.js"]
+  CHAT --> PERS["chatPersistenceService.js"]
   CHAT --> IMGS["imageService.js"]
   CHAT --> TRS["translationService.js"]
   CHAT --> MEMS["memoryService.js"]
   CHAT --> ANS["analyticsService.js"]
-  AIS --> TOOLS["toolsService.js"]
-  AIS --> FPS["fileParserService.js"]
-  AIS --> MEMS
-  AIS --> TRS
-  TOOLS --> IMGS
-  MEMS --> MODEL["models/Memory.js"]
-  MEMS --> MONGO["db/mongo.js"]
-  MEMS --> DB["db.js"]
-  ANS --> DB
-  subgraph inside["inside aiService.js today"]
-    G["callGemini"]
-    O["callOpenAI"]
-    Q["callGroq"]
-    R["callOpenRouter"]
-    W["fetchWebSearchResults\n+ isCurrentInfoQuery"]
-    D["getSmartOfflineResponse\n(dead code)"]
-    C["Code assistant +\noffline analyser"]
-  end
-  AIS --- inside
-  G & O & Q & R --> EXT["External LLM APIs"]
-  W --> WEB["Google News / DDG / Wikipedia"]
+  AIS --> CTX["ai/contextBuilder.js"]
+  AIS --> ROUTER["ai/modelRouter.js"]
+  AIS --> LOOP["ai/toolCallLoop.js"]
+  AIS --> DR["agents/deepResearch/"]
+  AIS --> RAG["rag/chatRetrievalService.js"]
+  AIS --> SRCH["ai/searchService.js"]
+  LOOP --> TREG["tools/registry.js"]
+  ROUTER --> PREG["ai/providerRegistry.js"]
+  PREG --> ADAP["providers/{gemini,openai,groq,openrouter}.js"]
+  ADAP --> EXT["External LLM APIs"]
+  SRCH --> WEB["RSS / DDG / Wikipedia"]
+  PERS & MEMS & ANS & RAG --> REPOS["repositories/ -> MongoDB + GridFS"]
 ```
 
-### 12.4 Recommended modular AI architecture (preserves all current providers; no new framework)
+### 12.4 Implemented modular AI architecture (Phase 2–4 complete)
 
 ```mermaid
 flowchart LR
-  ROUTE["chat route / controller"] --> ORCH["aiOrchestrator.generate()"]
-  ORCH --> CTX["contextBuilder\n(history window, memories, docs, citations)"]
-  ORCH --> ROUTER["modelRouter\n(task type, provider health, user choice)"]
-  ORCH --> TOOLSX["toolRegistry\n(structured tool calling)"]
-  ROUTER --> REG["providerRegistry"]
-  REG --> GEM["GeminiAdapter"]
-  REG --> OAI["OpenAIAdapter"]
-  REG --> GRQ["GroqAdapter (OpenAI-compatible)"]
-  REG --> ORT["OpenRouterAdapter"]
-  ORCH --> USAGE["usage/latency recorder → AnalyticsEvent"]
+  ROUTE["routes/chat.js"] --> ORCH["aiService + agentProfiles"]
+  ORCH --> CTX["ai/contextBuilder.js<br/>(history window, memories, RAG, citations)"]
+  ORCH --> ROUTER["ai/modelRouter.js<br/>(capabilities, health, fallback)"]
+  ORCH --> TOOLSX["ai/toolCallLoop.js + tools/registry.js<br/>(JSON Schema validation, limits, audit)"]
+  ROUTER --> REG["ai/providerRegistry.js"]
+  REG --> GEM["providers/gemini.js"]
+  REG --> OAI["providers/openai.js"]
+  REG --> GRQ["providers/groq.js"]
+  REG --> ORT["providers/openrouter.js"]
+  ORCH --> USAGE["chatPersistenceService & analyticsService<br/>-> Message.usage + AnalyticsEvent"]
 ```
 
 Each adapter implements `generate({messages, system, images, tools, stream, signal})` and returns `{text, usage, provider, model}`; shared timeout/retry/backoff, error taxonomy (auth/quota/unavailable), and optional SSE streaming live in one place. Existing models/providers stay the same.
