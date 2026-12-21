@@ -449,7 +449,7 @@ Present the project accurately and professionally using **verified** claims only
 
 | # | Task | Priority | Depends on |
 |---|---|---|---|
-| 8.1 [ ] | Confirm repository hygiene: history purged of `server/data`, no secrets, `.env.example` complete, license chosen | P0 | Phase 1E.4 |
+| 8.1 [x] | ✅ Repository hygiene complete: `server/data/` purged from all 70 Git commits via `git-filter-repo` (mirror backup verified, force-pushed `main` to `origin` after approval, `git log --all -- server/data/` = 0), 0 active secrets in tracked files, Gitleaks CI secret-scan job added (`.github/workflows/ci.yml`, `.gitleaks.toml`), `.env.example` & `.gitignore` hardened, root MIT `LICENSE` added (`docs/PHASE_8_1_REPOSITORY_HYGIENE_REPORT.md`) | P0 | Phase 1E.4 |
 | 8.2 [ ] | Rewrite README: problem, features (only what exists), architecture diagram, stack, setup (Docker + manual), env table, scripts, testing, security notes, roadmap, limitations | P1 | Phase 7 |
 | 8.3 [ ] | Architecture & data-model diagrams (update the AUDIT Mermaid diagrams to the final state) | P1 | Phases 1–5 |
 | 8.4 [ ] | Screenshots/GIF demo (chat with streaming + citations, memory, RAG, analytics, mobile view), optional hosted demo with seeded demo account | P1 | Phase 6 |
