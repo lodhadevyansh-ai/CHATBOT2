@@ -1,0 +1,53 @@
+# Render Blueprint — Single Native Node.js Web Service for CHATBOT2
+# Serves the compiled React + Vite frontend (dist/), Express 5 REST APIs,
+# SSE streaming, and Socket.IO from one public HTTPS URL backed by MongoDB Atlas.
+# Docs: docs/RENDER_DEPLOYMENT_GUIDE.md & docs/RENDER_ENVIRONMENT_CONFIGURATION.md
+
+services:
+  - type: web
+    name: chatbot2
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run server
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGO_STARTUP_POLICY
+        value: fail-fast
+      - key: JSON_READ_FALLBACK
+        value: "false"
+      - key: LOG_LEVEL
+        value: info
+      - key: SHUTDOWN_TIMEOUT_MS
+        value: "10000"
+      - key: VECTOR_SEARCH_STRATEGY
+        value: auto
+      # Required production secrets (configure in Render Dashboard — never commit values)
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      # Public origin & admin settings (FRONTEND_URL falls back to RENDER_EXTERNAL_URL if unset)
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      # Optional AI provider credentials (configure at least one in Render Dashboard)
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      # Optional observability secrets
+      - key: METRICS_AUTH_TOKEN
+        sync: false
+      - key: SENTRY_DSN
+        sync: false

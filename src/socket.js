@@ -1,9 +1,16 @@
 import { io } from 'socket.io-client';
 
-// Determine Socket server URL (uses window location host or default port 5000 in dev)
-const SOCKET_URL = window.location.origin.includes('5173') || window.location.origin.includes('localhost')
-  ? 'http://localhost:5000'
-  : window.location.origin;
+// Determine Socket server URL:
+// - Explicit VITE_SOCKET_URL if configured
+// - Vite dev server (:5173) proxies to local Express (:5000)
+// - Production (single-container Docker / AWS ECS HTTPS) uses same-origin window.location.origin
+const envSocketUrl =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_SOCKET_URL
+    ? String(import.meta.env.VITE_SOCKET_URL).trim().replace(/\/+$/, '')
+    : '';
+const SOCKET_URL =
+  envSocketUrl ||
+  (window.location.port === '5173' ? 'http://localhost:5000' : window.location.origin);
 
 class SocketManager {
   constructor() {

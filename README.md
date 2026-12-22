@@ -194,8 +194,7 @@ CHATBOT2/
 │   ├── helpers/             # mongodb-memory-server & Supertest helpers
 │   ├── mocks/               # HTTP-level deterministic AI provider mock harness
 │   └── vitest/              # Backend, frontend, security, AI, logging, lifecycle, perf, and monitoring suites
-├── Dockerfile               # Multi-stage non-root production image (node:22-alpine)
-├── docker-compose.yml       # App + authenticated MongoDB 8 + persistent volume
+├── render.yaml              # Render Blueprint (single native Node.js Web Service)
 ├── dev.js                   # Combined local dev launcher (Express + Vite)
 ├── .env.example             # Documented environment variable template
 ├── .gitleaks.toml           # Gitleaks secret-scanning rules
@@ -210,52 +209,27 @@ CHATBOT2/
 
 - **Node.js:** `>= 20.0.0` (Node `22` LTS recommended; see `.nvmrc` and `package.json`)
 - **npm:** `10.x` or `11.x` (lockfile synchronized for strict `npm ci`)
-- **Database:** MongoDB 7+ / 8+ (local instance, Docker Compose, or MongoDB Atlas)
-- **Containerized deployment (optional):** Docker Engine 24+ and Docker Compose v2
+- **Database:** MongoDB Atlas (production) or local MongoDB 7+ / 8+ (development)
+- **Production Hosting:** Render Native Node.js Web Service (`render.yaml`, single service serving `dist/` + API + Socket.IO)
 - **AI Provider API key(s):** At least one of `GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`, or `OPENROUTER_API_KEY` (all providers are optional; configure only those you intend to use)
 
 ---
 
 ## Installation and Setup
 
-### Option A: Docker Setup (Recommended for Production-Like Runs)
+### Option A: Production Deployment on Render + MongoDB Atlas
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/lodhadevyansh-ai/CHATBOT2.git
-   cd CHATBOT2
-   ```
-2. **Create `.env` from `.env.example`:**
-   - macOS / Linux:
-     ```bash
-     cp .env.example .env
-     ```
-   - Windows PowerShell:
-     ```powershell
-     Copy-Item .env.example .env
-     ```
-3. **Configure mandatory variables in `.env`:**
-   Set a strong 32+ character `JWT_SECRET`, `MONGO_INITDB_ROOT_PASSWORD`, and at least one AI provider key.
-4. **Build and start the containers:**
-   ```bash
-   docker compose up --build -d
-   docker compose ps
-   ```
-5. **Verify liveness and readiness:**
-   ```bash
-   curl -fsS http://127.0.0.1:5000/health
-   curl -fsS http://127.0.0.1:5000/ready
-   ```
-6. **Open the application:** Visit `http://localhost:5000` (Express serves the built Vite frontend and API together).
+Deploy the complete full-stack app (React + Vite `dist/`, Express 5 REST APIs, SSE streaming, and Socket.IO) as **one native Node.js Render Web Service** backed by **MongoDB Atlas**:
 
-**Operational commands:**
-```bash
-docker compose logs -f app   # Inspect structured Pino JSON logs
-docker compose down          # Graceful SIGTERM shutdown (preserves mongo_data volume)
-```
-> **Warning:** Do **not** run `docker compose down -v` unless you intend to permanently delete the `mongo_data` MongoDB volume and all persisted user data.
+- **Runtime:** `Node` (Node `22` via `.nvmrc`)
+- **Build Command:** `npm ci && npm run build`
+- **Start Command:** `npm run server`
+- **Health Check Path:** `/health`
+- **Blueprint:** [`render.yaml`](render.yaml)
 
-### Option B: Manual Local Development Setup
+See **[`docs/RENDER_MONGODB_DEPLOYMENT_GUIDE.md`](docs/RENDER_MONGODB_DEPLOYMENT_GUIDE.md)** for step-by-step Atlas + Render instructions and **[`docs/RENDER_ENVIRONMENT_VARIABLES.md`](docs/RENDER_ENVIRONMENT_VARIABLES.md)** for the complete production environment variable checklist.
+
+### Option B: Local Development & Production Preview Setup
 
 1. **Clone and install dependencies:**
    ```bash
@@ -269,15 +243,15 @@ docker compose down          # Graceful SIGTERM shutdown (preserves mongo_data v
    ```
    *(Windows PowerShell: `Copy-Item .env.example .env`)*
 3. **Configure MongoDB & secrets in `.env`:**
-   - Set `MONGODB_URI` (e.g., `mongodb://127.0.0.1:27017/chatbot` or a MongoDB Atlas connection string).
+   - Set `MONGODB_URI` (e.g., your MongoDB Atlas SRV string or `mongodb://127.0.0.1:27017/chatbot`).
    - Set `JWT_SECRET` (generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
    - Add one or more AI provider API keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`).
 4. **Start both backend (Express on `:5000`) and frontend (Vite on `:5173`) together:**
    ```bash
    npm run dev
    ```
-   *(Or run them in separate terminals: `npm run server` and `npx vite`.)*
-5. **Open the application:** Visit `http://localhost:5173` (Vite proxies `/api/*` to `http://localhost:5000`).
+   *(For a local production build test without Vite dev server, run `npm run build` followed by `npm run server` and visit `http://localhost:5000`.)*
+5. **Open the application:** Visit `http://localhost:5173` in dev mode (Vite proxies `/api/*` to `http://localhost:5000`).
 
 ---
 
@@ -299,8 +273,6 @@ See [`.env.example`](.env.example) for the complete annotated template. **Never 
 | `FRONTEND_URL` | Optional | `http://localhost:5173` | Frontend origin URL |
 | `CORS_ORIGINS` | Optional | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed CORS origins |
 | `ADMIN_EMAILS` | Optional | — | Comma-separated emails granted `admin` role for `/api/analytics/*`, `/metrics`, and `/api/models/diagnostics` |
-| `MONGO_INITDB_ROOT_USERNAME` | Docker Compose | `chatbot_admin` | MongoDB container root username |
-| `MONGO_INITDB_ROOT_PASSWORD` | Docker Compose | — | MongoDB container root password (required by `docker-compose.yml`) |
 
 ### Optional AI Provider & Feature Variables
 

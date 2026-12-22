@@ -167,7 +167,7 @@ export function loadConfig(env = process.env) {
       ? rawStartupPolicy
       : (nodeEnv === 'production' ? 'fail-fast' : 'degraded');
   const jsonReadFallback = String(env.JSON_READ_FALLBACK || '').trim().toLowerCase() === 'true';
-  const frontendUrl = (env.FRONTEND_URL || 'http://localhost:5173').trim();
+  const frontendUrl = (env.FRONTEND_URL || env.RENDER_EXTERNAL_URL || 'http://localhost:5173').trim();
   const corsOrigins = parseCorsOrigins(env.CORS_ORIGINS, frontendUrl);
 
   const dataDir = env.DATA_DIR && String(env.DATA_DIR).trim()

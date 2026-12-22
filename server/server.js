@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import http from 'http';
+import fs from 'fs';
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
@@ -42,8 +43,10 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = config.port;
+const HOST = process.env.HOST || '0.0.0.0';
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(requestIdMiddleware);
 app.use(securityHeaders);
 app.use(metrics.createHttpMetricsMiddleware());
@@ -125,14 +128,37 @@ app.use('/api/code-execution', codeExecutionRoutes);
 app.use('/api/voice', voiceRoutes);
 
 // Serve static frontend assets (built Vite app) in production
-const distPath = path.join(__dirname, '../dist');
-app.use(express.static(distPath));
+const distPath = path.resolve(__dirname, '../dist');
+const distIndexPath = path.join(distPath, 'index.html');
+const hasFrontendBuild = fs.existsSync(distIndexPath);
 
-// SPA fallback for client-side routing
+app.use(
+  express.static(distPath, {
+    index: false,
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('.html')) {
+        res.setHeader('Cache-Control', 'no-cache');
+      } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+      }
+    }
+  })
+);
+
+// SPA fallback for client-side routing (never intercepts /api or /socket.io)
 app.get('/{*splat}', (req, res, next) => {
-  if (req.path.startsWith('/api')) return next();
+  if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) return next();
 
-  res.sendFile(path.join(distPath, 'index.html'), (err) => {
+  if (!fs.existsSync(distIndexPath)) {
+    return res.status(503).json({
+      error: 'Frontend build is unavailable. Run "npm run build" before starting the production server.'
+    });
+  }
+
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(distIndexPath, (err) => {
     if (err) next();
   });
 });
@@ -158,19 +184,28 @@ async function startServer() {
     return;
   }
 
+  if (config.isProduction && !hasFrontendBuild) {
+    serverLog.warn(
+      { event: 'frontend_build_missing', distPath },
+      'Production frontend build (dist/index.html) not found. Ensure "npm run build" ran during deployment.'
+    );
+  }
+
   shutdownManager.registerProcessHandlers(process);
 
   try {
     await connectDB();
     isAppInitialized = true;
-    server.listen(PORT, () => {
+    server.listen(PORT, HOST, () => {
       serverLog.info(
         {
           event: 'application_ready',
+          host: HOST,
           port: PORT,
+          frontendBuildPresent: hasFrontendBuild,
           optionalProviders: startupCheck.optionalProviders
         },
-        `CHATBOT2 API & Socket.IO server listening on port ${PORT}`
+        `CHATBOT2 API & Socket.IO server listening on ${HOST}:${PORT}`
       );
       if (process.env.NODE_ENV !== 'test' && String(process.env.MODEL_DISCOVERY_MODE || '').toLowerCase() !== 'static') {
         modelDiscoveryRegistry
